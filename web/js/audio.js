@@ -13,6 +13,7 @@ export const ENH_PRESETS = {
 export const ENH_CTL = [
   { k: 'gate', l: 'নয়েজ পরিষ্কার', min: 0, max: 100, step: 1, u: '%' },
   { k: 'hp', l: 'গুম গুম আওয়াজ কাটা', min: 40, max: 200, step: 5, u: ' Hz' },
+  { k: 'mamt', l: 'রেফারেন্স ম্যাচ', min: 0, max: 100, step: 1, u: '%', only: 'match' },
   { k: 'body', l: 'ভরাট ভাব (বডি)', min: 0, max: 8, step: .5, u: ' dB' },
   { k: 'mud', l: 'ঘোলাটে ভাব কমানো', min: -8, max: 0, step: .5, u: ' dB' },
   { k: 'pres', l: 'কণ্ঠের উজ্জ্বলতা', min: 0, max: 8, step: .5, u: ' dB' },
@@ -26,6 +27,7 @@ export const ENH_CTL = [
   { k: 'etime', l: 'ইকোর দূরত্ব', min: 120, max: 700, step: 10, u: ' ms' },
 ];
 
+import { buildMatch } from './refmatch.js';
 const db2 = x => Math.pow(10, x / 20);
 
 const GATE = `class G extends AudioWorkletProcessor{static get parameterDescriptors(){return[{name:'thr',defaultValue:-60},{name:'range',defaultValue:0}]}
@@ -74,6 +76,7 @@ export function buildEnh(c, S, info, gateOK) {
   }
   n.body = bq('peaking', 170, .9); n.body.gain.value = S.body || 0;
   last.connect(n.body); last = n.body;
+  if (S.match && (S.mamt ?? 100) > 0) { const m = buildMatch(c, S.match, (S.mamt ?? 100) / 100); last.connect(m.first); last = m.last; }
   n.mud = bq('peaking', 320, 1.2); n.mud.gain.value = S.mud;
   n.pres = bq('peaking', 3500, 1.4); n.pres.gain.value = S.pres;
   n.air = bq('highshelf', 9000); n.air.gain.value = S.air;

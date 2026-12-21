@@ -143,3 +143,8 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
   #panel{min-height:300px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+
+.filebtn{display:flex;align-items:center;justify-content:center;cursor:pointer;background:var(--acc);color:#0b1f1d;font-weight:600;border:0}
+.ref .hint{margin-top:8px}
+#refCurve{width:100%;height:auto;margin-top:10px;background:var(--panel2);border-radius:10px;border:1px solid var(--line)}
+#refApply:disabled{opacity:.5}

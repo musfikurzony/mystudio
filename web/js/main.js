@@ -8,6 +8,7 @@ import { initTimeline, render as renderTL, setPlayhead, follow, zoom, fit, fmtTi
 import * as pv from './preview.js';
 import { FONTS, FX_NAMES, visualRect, fxRect, textLayout, activeAt, wmValid } from './render.js';
 import { learnWatermark } from './wmlearn.js';
+import { ltas, matchGains, drawCurve, describe } from './refmatch.js';
 import { ENH_PRESETS, ENH_CTL } from './audio.js';
 import { exportVideo, exportAudio, exportStill, saveBlob, capabilities } from './export.js';
 
@@ -127,10 +128,42 @@ function soundTargets() {
 $('enhPresets').addEventListener('click', e => {
   const b = e.target.closest('.preset'); if (!b) return; const ts = soundTargets();
   if (!ts.length) return toast('শব্দসহ কোনো ক্লিপ নেই।');
-  for (const c of ts) c.enh = { preset: b.dataset.k, ...ENH_PRESETS[b.dataset.k].s };
+  for (const c of ts) { const keep = c.enh && c.enh.match ? { match: c.enh.match, mamt: c.enh.mamt } : {}; c.enh = { preset: b.dataset.k, ...ENH_PRESETS[b.dataset.k].s, ...keep }; }
   commit('clips'); pv.refresh(); toast(`${ts.length}টি ক্লিপে "${ENH_PRESETS[b.dataset.k].n}" সাউন্ড লাগানো হয়েছে`);
 });
 $('enhOff').onclick = () => { const ts = soundTargets(); for (const c of ts) c.enh = null; commit('clips'); pv.refresh(); toast('সাউন্ড উন্নতি বন্ধ করা হয়েছে'); };
+
+// ---------- reference match ----------
+function refPanel(c) {
+  const r = st.p.ref; $('refInfo').textContent = r ? `রেফারেন্স: ${r.name}` : 'কোনো রেফারেন্স দেওয়া হয়নি।'; $('refApply').disabled = !r;
+  const m = c && c.enh && c.enh.match; $('refCurve').hidden = !m; $('refSum').textContent = m ? 'আপনার কণ্ঠে বসানো EQ: ' + describe(m) : '';
+  if (m) drawCurve($('refCurve'), m, (c.enh.mamt ?? 100) / 100);
+}
+$('refIn').onchange = async e => {
+  const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+  toast('রেফারেন্স মাপা হচ্ছে…', 20000);
+  let buf = null; try { buf = await audioCtx().decodeAudioData(await file.arrayBuffer()); } catch (err) { }
+  const sp = buf && ltas(buf);
+  if (!sp) return toast('এই ফাইল থেকে অডিও পড়া গেল না।');
+  st.p.ref = { name: file.name, f: sp.f.map(v => Math.round(v)), db: sp.db.map(v => Math.round(v * 10) / 10) };
+  commit('all'); refPanel(); toast('রেফারেন্স মাপা হয়েছে। এবার "আমার কণ্ঠ মেলান" চাপুন।');
+};
+$('refApply').onclick = () => {
+  const r = st.p.ref; if (!r) return; const ts = soundTargets(); if (!ts.length) return toast('শব্দসহ কোনো ক্লিপ নেই।');
+  let done = 0;
+  for (const c of ts) {
+    const m = st.media[c.media]; if (!m || !m.buffer) continue;
+    const mine = ltas(m.buffer, c.in || 0, (c.in || 0) + c.dur); if (!mine) continue;
+    const base = c.enh || { ...ENH_PRESETS.natural.s };
+    // the match takes over the tone controls; noise, level, reverb and echo stay as they were
+    c.enh = { ...base, preset: 'custom', body: 0, mud: 0, pres: 0, air: 0, drive: base.drive || 0, match: matchGains(r, mine), mamt: 100 };
+    done++;
+  }
+  if (!done) return toast('ক্লিপগুলো খুব ছোট বা নিঃশব্দ, মাপা গেল না।');
+  commit('clips'); pv.refresh(); refPanel(ts[0]);
+  $('refCurve').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  toast(`${String(done).replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[d])}টি ক্লিপে রেফারেন্সের আওয়াজের ভারসাম্য বসানো হয়েছে। ডানদিকে "রেফারেন্স ম্যাচ" স্লাইডারে মাত্রা কমবেশি করুন।`, 6000);
+};
 
 // ---------- tabs ----------
 document.querySelector('.tabs').addEventListener('click', e => {
@@ -241,7 +274,7 @@ function renderInspector(force) {
       if (kind === 'video') fields.push({ t: 'btns', b: [['অডিও আলাদা ট্র্যাকে নিন', () => detachAudio(c)]] });
       fields.push({ t: 'head', l: 'সাউন্ড উন্নতি' },
         { t: 'sel', l: 'প্রিসেট', o: [['', 'বন্ধ'], ...Object.entries(ENH_PRESETS).map(([k, p]) => [k, p.n]), ['custom', 'নিজের মতো']], get: () => c.enh ? (c.enh.preset || 'custom') : '', set: v => { c.enh = v === '' ? null : v === 'custom' ? { ...(c.enh || ENH_PRESETS.masjid.s), preset: 'custom' } : { preset: v, ...ENH_PRESETS[v].s }; } });
-      if (c.enh) for (const k of ENH_CTL) fields.push({ t: 'range', l: k.l, min: k.min, max: k.max, step: k.step, u: k.u, get: () => c.enh[k.k] ?? 0, set: v => { c.enh[k.k] = v; c.enh.preset = 'custom'; } });
+      if (c.enh) for (const k of ENH_CTL) if (!k.only || c.enh[k.only]) fields.push({ t: 'range', l: k.l, min: k.min, max: k.max, step: k.step, u: k.u, get: () => c.enh[k.k] ?? 0, set: v => { c.enh[k.k] = v; c.enh.preset = 'custom'; } });
     }
   }
   const timeF = [{ t: 'head', l: 'সময়' },
@@ -460,6 +493,7 @@ onChange(what => {
   $('empty').hidden = projectDuration() > 0;
   $('pname').textContent = st.p.name;
   fitStage(); pv.draw(); drawOverlay(); onTime(st.t);
+  { const f = st.sel && findClip(st.sel); refPanel(f ? f.clip : soundTargets().find(c => c.enh && c.enh.match)); }
 });
 
 // ---------- boot ----------
