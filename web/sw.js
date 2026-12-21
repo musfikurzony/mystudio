@@ -1,0 +1,17 @@
+// Offline cache for the app shell. Bump VERSION when files change.
+const VERSION = 'tilawat-v1';
+const SHELL = ['./', 'index.html', 'app.css', 'manifest.webmanifest',
+  'js/main.js', 'js/state.js', 'js/idb.js', 'js/media.js', 'js/audio.js', 'js/render.js', 'js/preview.js', 'js/timeline.js', 'js/export.js', 'js/framesrc.js',
+  'vendor/mp4box.all.min.js', 'vendor/mp4-muxer.js', 'vendor/lame.min.js', 'icons/icon-192.png', 'icons/icon-512.png'];
+self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('fetch', e => {
+  const u = new URL(e.request.url);
+  if (e.request.method !== 'GET') return;
+  if (u.origin === location.origin) {
+    // network first so updates arrive, cache as fallback for offline use
+    e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(VERSION).then(k => k.put(e.request, c)); return r; }).catch(() => caches.match(e.request, { ignoreSearch: true })));
+  } else if (/fonts\.(googleapis|gstatic)\.com$/.test(u.hostname)) {
+    e.respondWith(caches.match(e.request).then(m => m || fetch(e.request).then(r => { const c = r.clone(); caches.open(VERSION).then(k => k.put(e.request, c)); return r; })));
+  }
+});

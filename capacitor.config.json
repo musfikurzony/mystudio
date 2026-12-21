@@ -1,0 +1,6 @@
+{
+  "appId": "com.tilawat.studio",
+  "appName": "তেলাওয়াত স্টুডিও",
+  "webDir": "web",
+  "android": { "allowMixedContent": false, "webContentsDebuggingEnabled": false }
+}

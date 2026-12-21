@@ -1,0 +1,21 @@
+{
+  "name": "tilawat-studio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Browser video and audio editor for Quran recitation videos",
+  "scripts": {
+    "serve": "python3 -m http.server 8080 --directory web",
+    "android:init": "npx cap add android && npx cap sync android",
+    "android:sync": "npx cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/filesystem": "^6.0.2",
+    "@capacitor/share": "^6.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^6.2.0"
+  }
+}

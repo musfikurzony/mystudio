@@ -1,0 +1,66 @@
+name: Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install
+        run: npm ci
+
+      - name: Create Android project
+        run: npx cap add android
+
+      - name: App icons
+        run: npx capacitor-assets generate --android --iconBackgroundColor '#15121c' --iconBackgroundColorDark '#15121c'
+        continue-on-error: true
+
+      - name: Copy web app into Android
+        run: npx cap sync android
+
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Name the APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk tilawat-studio.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tilawat-studio-apk
+          path: tilawat-studio.apk
+
+      - name: Publish to the "apk-latest" release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-latest
+          name: তেলাওয়াত স্টুডিও (সর্বশেষ APK)
+          body: |
+            সর্বশেষ কোড থেকে স্বয়ংক্রিয়ভাবে তৈরি APK। ফোনে ডাউনলোড করে ইনস্টল করুন
+            (প্রথমবার "অজানা উৎস থেকে ইনস্টল" অনুমতি দিতে হবে)।
+            Commit: ${{ github.sha }}
+          files: tilawat-studio.apk
+          make_latest: true

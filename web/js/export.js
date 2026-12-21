@@ -1,0 +1,157 @@
+// Export: MP4 video (WebCodecs + mp4-muxer), MP3/WAV audio, PNG still.
+import { st, projectDuration } from './state.js';
+import { drawFrame, activeAt } from './render.js';
+import { mixOffline, toWav, toMp3 } from './audio.js';
+import { CodecSource, SeekSource } from './framesrc.js';
+
+
+async function pickVideo(w, h, fps, bitrate) {
+  const E = window.VideoEncoder; if (!E) return null;
+  const tries = [['avc1.640033', 'avc'], ['avc1.4d0033', 'avc'], ['avc1.42003e', 'avc'], ['avc1.42001f', 'avc'], ['vp09.00.40.08', 'vp9'], ['vp09.00.10.08', 'vp9'], ['av01.0.08M.08', 'av1']];
+  for (const [codec, m] of tries) {
+    for (const hw of ['prefer-hardware', 'no-preference']) {
+      const cfg = { codec, width: w, height: h, bitrate, framerate: fps, hardwareAcceleration: hw, latencyMode: 'quality' };
+      if (m === 'avc') cfg.avc = { format: 'avc' };
+      try { const r = await E.isConfigSupported(cfg); if (r && r.supported) return { cfg, m }; } catch (e) { }
+    }
+  }
+  return null;
+}
+async function pickAudio() {
+  const E = window.AudioEncoder; if (!E) return null;
+  for (const [codec, m, sr] of [['mp4a.40.2', 'aac', 48000], ['mp4a.40.2', 'aac', 44100], ['opus', 'opus', 48000]]) {
+    const cfg = { codec, sampleRate: sr, numberOfChannels: 2, bitrate: m === 'aac' ? 256000 : 192000 };
+    try { const r = await E.isConfigSupported(cfg); if (r && r.supported) return { cfg, m }; } catch (e) { }
+  }
+  return null;
+}
+export async function capabilities() {
+  const v = await pickVideo(1280, 720, 30, 5e6), a = await pickAudio();
+  return { video: !!v, audio: !!a, vcodec: v && v.m, acodec: a && a.m };
+}
+
+function check(signal) { if (signal && signal.aborted) throw new Error('cancel'); }
+
+export async function exportAudio(fmt, { target, onProgress, signal }) {
+  const end = projectDuration();
+  const buf = await mixOffline(0, end, { target, onProgress: p => onProgress(p * .6) });
+  check(signal);
+  if (fmt === 'wav') return { blob: toWav(buf, 24), ext: 'wav' };
+  const blob = await toMp3(buf, 256, p => onProgress(.6 + p * .4), signal);
+  return { blob, ext: 'mp3' };
+}
+
+export async function exportStill(t) {
+  const c = document.createElement('canvas'); c.width = st.p.w; c.height = st.p.h;
+  const srcs = new Map();
+  try {
+    await prepareSources(srcs);
+    const vis = await gather(srcs, t);
+    drawFrame(c.getContext('2d'), t, cl => vis.get(cl.id) || null);
+  } finally { for (const s of srcs.values()) s.close && s.close(); }
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  return { blob, ext: 'png' };
+}
+
+// one source per video clip (clips may share media at different times)
+async function prepareSources(srcs) {
+  for (const tr of st.p.tracks) {
+    if (tr.kind !== 'video' || tr.hidden) continue;
+    for (const c of tr.clips) {
+      const m = st.media[c.media]; if (!m || m.kind !== 'video') continue;
+      let s = null;
+      if (m.isMp4 && window.VideoDecoder) { try { s = await CodecSource.create(m.file); } catch (e) { s = null; } }
+      if (!s) s = await SeekSource.create(m.url);
+      srcs.set(c.id, s);
+    }
+  }
+}
+async function gather(srcs, t) {
+  const vis = new Map();
+  for (const tr of st.p.tracks) {
+    if (tr.kind !== 'video' || tr.hidden) continue;
+    for (const c of tr.clips) {
+      if (!activeAt(c, t)) continue;
+      const m = st.media[c.media]; if (!m) continue;
+      if (m.kind === 'image') { vis.set(c.id, m.img); continue; }
+      const s = srcs.get(c.id); if (s) vis.set(c.id, await s.frameAt((c.in || 0) + (t - c.start)));
+    }
+  }
+  return vis;
+}
+
+export async function exportVideo({ quality = 'high', target, onProgress, signal }) {
+  const M = window.Mp4Muxer; if (!M) throw new Error('lib');
+  const W = st.p.w, H = st.p.h, fps = st.p.fps || 30, end = projectDuration();
+  if (end <= 0) throw new Error('empty');
+  const px = W * H, bitrate = Math.round((quality === 'high' ? 6 : 3.5) * 1e6 * Math.max(.6, px / (1920 * 1080)) * (fps > 40 ? 1.5 : 1));
+  const vp = await pickVideo(W, H, fps, bitrate); if (!vp) throw new Error('venc');
+  const ap = await pickAudio();
+  onProgress(.01, 'অডিও মিক্স হচ্ছে…');
+  const audio = ap ? await mixOffline(0, end, { sr: ap.cfg.sampleRate, target }) : null;
+  check(signal);
+  const target_ = new M.ArrayBufferTarget();
+  const mux = new M.Muxer({
+    target: target_, fastStart: 'in-memory', firstTimestampBehavior: 'offset',
+    video: { codec: vp.m, width: W, height: H, frameRate: fps },
+    ...(ap ? { audio: { codec: ap.m, sampleRate: ap.cfg.sampleRate, numberOfChannels: 2 } } : {})
+  });
+  let err = null;
+  const venc = new VideoEncoder({ output: (ch, meta) => mux.addVideoChunk(ch, meta), error: e => err = e });
+  venc.configure(vp.cfg);
+  const canvas = new OffscreenCanvas(W, H), ctx = canvas.getContext('2d', { willReadFrequently: false });
+  const srcs = new Map();
+  try {
+    await prepareSources(srcs);
+    const n = Math.max(1, Math.round(end * fps)), dur = 1e6 / fps;
+    for (let i = 0; i < n; i++) {
+      check(signal); if (err) throw err;
+      const t = i / fps;
+      const vis = await gather(srcs, t);
+      drawFrame(ctx, t, c => vis.get(c.id) || null);
+      const vf = new VideoFrame(canvas, { timestamp: Math.round(i * dur), duration: Math.round(dur) });
+      venc.encode(vf, { keyFrame: i % (fps * 2) === 0 }); vf.close();
+      while (venc.encodeQueueSize > 6) await new Promise(r => setTimeout(r, 2));
+      if (i % 5 === 0) { onProgress(.05 + .85 * i / n, `ভিডিও তৈরি হচ্ছে… ${Math.round(100 * i / n)}%`); await new Promise(r => setTimeout(r, 0)); }
+    }
+    await venc.flush(); venc.close();
+    if (err) throw err;
+    if (audio) {
+      onProgress(.92, 'অডিও যোগ হচ্ছে…');
+      const aenc = new AudioEncoder({ output: (ch, meta) => mux.addAudioChunk(ch, meta), error: e => err = e });
+      aenc.configure(ap.cfg);
+      const sr = audio.sampleRate, L = audio.getChannelData(0), R = audio.getChannelData(1), N = Math.min(audio.length, Math.round(end * sr)), F = 4096;
+      for (let i = 0; i < N; i += F) {
+        const k = Math.min(F, N - i), d = new Float32Array(k * 2); d.set(L.subarray(i, i + k), 0); d.set(R.subarray(i, i + k), k);
+        const ad = new AudioData({ format: 'f32-planar', sampleRate: sr, numberOfFrames: k, numberOfChannels: 2, timestamp: Math.round(i / sr * 1e6), data: d });
+        aenc.encode(ad); ad.close();
+        if (aenc.encodeQueueSize > 40) await new Promise(r => setTimeout(r, 5));
+      }
+      await aenc.flush(); aenc.close(); if (err) throw err;
+    }
+    mux.finalize();
+  } finally { for (const s of srcs.values()) s.close && s.close(); }
+  onProgress(1, 'সম্পন্ন');
+  return { blob: new Blob([target_.buffer], { type: 'video/mp4' }), ext: 'mp4', info: { vcodec: vp.m, acodec: ap && ap.m } };
+}
+
+// ---------- saving ----------
+let dl = null; const dlReady = (async () => { try { dl = await window.claude?.use?.('downloads'); } catch (e) { dl = null; } })();
+const blobToB64 = b => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(b); });
+export async function saveBlob(blob, name) {
+  const cap = window.Capacitor;
+  if (cap && cap.isNativePlatform && cap.isNativePlatform()) {
+    const FS = cap.Plugins.Filesystem, SH = cap.Plugins.Share, data = await blobToB64(blob);
+    let r, where;
+    try { r = await FS.writeFile({ path: 'TilawatStudio/' + name, data, directory: 'DOCUMENTS', recursive: true }); where = 'Documents/TilawatStudio/' + name; }
+    catch (e) { r = await FS.writeFile({ path: name, data, directory: 'CACHE' }); where = name; }
+    // open the share sheet so the file can go straight to YouTube, Drive, WhatsApp or Files
+    try { await SH.share({ title: name, url: r.uri, dialogTitle: 'ফাইলটি কোথায় পাঠাবেন?' }); } catch (e) { }
+    return where;
+  }
+  await Promise.race([dlReady, new Promise(r => setTimeout(r, 300))]);
+  if (dl) { await dl.save({ filename: name, data: blob }); return name; }
+  const u = URL.createObjectURL(blob), a = document.createElement('a'); a.href = u; a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 60000);
+  return name;
+}

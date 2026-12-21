@@ -1,0 +1,463 @@
+// App wiring: panels, inspector, preview overlay, keyboard, export dialog.
+import {
+  st, onChange, commit, emit, undo, redo, canUndo, canRedo, uid, findClip, removeClip, splitClip, addClip, mkTrack, insertTrack,
+  projectDuration, contentDuration, newProject, resetHistory, loadSaved, clearSaved, saveNow, clipKind, accepts, freeStart, KIND_NAMES
+} from './state.js';
+import { importFile, restoreMedia, mediaDur, audioCtx } from './media.js';
+import { initTimeline, render as renderTL, setPlayhead, follow, zoom, fit, fmtTime } from './timeline.js';
+import * as pv from './preview.js';
+import { FONTS, FX_NAMES, visualRect, fxRect, textLayout, activeAt } from './render.js';
+import { ENH_PRESETS, ENH_CTL } from './audio.js';
+import { exportVideo, exportAudio, exportStill, saveBlob, capabilities } from './export.js';
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let toastT = 0;
+function toast(t, ms = 3500) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove('on'), ms); }
+function confirmBox(text) { return new Promise(res => { const d = $('confirmDlg'); $('confirmText').textContent = text; d.onclose = () => res(d.returnValue === 'yes'); d.showModal(); }); }
+
+// ---------- time display ----------
+let lastFollow = 0;
+function onTime(t) {
+  setPlayhead(t); $('time').textContent = `${fmtTime(t)} / ${fmtTime(projectDuration())}`;
+  if (pv.isPlaying() && performance.now() - lastFollow > 300) { follow(t); lastFollow = performance.now(); }
+  drawOverlay();
+}
+setInterval(() => { const m = pv.level(); $('meter').firstElementChild.style.width = Math.max(0, Math.min(100, (20 * Math.log10(m + 1e-9) + 48) / 48 * 100)) + '%'; }, 60);
+
+// ---------- import ----------
+async function importFiles(files) {
+  const list = [...files]; if (!list.length) return;
+  let added = 0;
+  for (const f of list) {
+    toast(`লোড হচ্ছে: ${f.name}`, 60000);
+    try {
+      const meta = await importFile(f); added++;
+      const firstVisual = !st.p.tracks.some(t => (t.kind === 'video') && t.clips.length);
+      if (meta.kind === 'video' && firstVisual && meta.w && meta.h) { st.p.w = Math.round(meta.w / 2) * 2; st.p.h = Math.round(meta.h / 2) * 2; pv.resize(); }
+      addMediaToTimeline(meta.id, false);
+    } catch (e) { toast(`এই ফাইলটি খোলা গেল না: ${f.name}`); console.warn(e); }
+  }
+  if (added) { commit('all'); toast(`${added}টি ফাইল যোগ হয়েছে`); if (st.p.tracks.some(t => t.clips.length)) fit(); }
+}
+function addMediaToTimeline(id, doCommit = true) {
+  const meta = st.p.media[id]; if (!meta) return;
+  const kind = meta.kind === 'audio' ? 'audio' : 'video';
+  let tr = st.p.tracks.find(t => t.kind === kind && !t.locked); if (!tr) { tr = mkTrack(kind); insertTrack(tr); }
+  const dur = mediaDur(meta);
+  const end = tr.clips.reduce((m, c) => Math.max(m, c.start + c.dur), 0);
+  const start = tr.clips.length ? (st.t >= end - .01 || st.t === 0 ? end : freeStart(tr, st.t, dur)) : 0;
+  const clip = { id: uid(), media: id, start, dur, in: 0, vol: 1, fadeIn: 0, fadeOut: 0 };
+  if (kind === 'video') Object.assign(clip, { fit: 'contain', scale: 1, x: 0, y: 0, opacity: 1 });
+  if (meta.kind === 'image') delete clip.in;
+  addClip(tr, clip); st.sel = clip.id; st.selTrack = null;
+  if (doCommit) { commit('all'); pv.refresh(); }
+}
+for (const id of ['fileIn', 'fileIn2']) $(id).addEventListener('change', e => { importFiles(e.target.files); e.target.value = ''; });
+for (const el of [$('drop'), $('stage'), document.body]) {
+  el.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); $('drop').classList.add('over'); } });
+  el.addEventListener('dragleave', () => $('drop').classList.remove('over'));
+  el.addEventListener('drop', e => { if (!e.dataTransfer.files.length) return; e.preventDefault(); e.stopPropagation(); $('drop').classList.remove('over'); importFiles(e.dataTransfer.files); });
+}
+
+function renderMedia() {
+  const items = Object.values(st.p.media);
+  $('mediaList').innerHTML = items.map(m => {
+    const rt = st.media[m.id], th = rt && rt.thumb ? `style="background-image:url('${rt.thumb}')"` : '';
+    const kn = m.kind === 'video' ? 'ভিডিও' : m.kind === 'audio' ? 'অডিও' : 'ছবি';
+    return `<li data-id="${m.id}"><div class="th" ${th}>${rt && rt.thumb ? '' : kn}</div>
+      <div><div class="nm" title="${esc(m.name)}">${esc(m.name)}</div><div class="meta">${kn}${m.duration ? ' · ' + fmtTime(m.duration) : ''}${rt ? '' : ' · পাওয়া যায়নি'}</div></div>
+      <div class="acts"><button data-a="add" title="টাইমলাইনে যোগ করুন"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button data-a="del" title="মুছুন"><svg viewBox="0 0 24 24"><path d="M4 7h16M6 7l1 13h10l1-13"/></svg></button></div></li>`;
+  }).join('');
+}
+$('mediaList').addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b) return; const id = b.closest('li').dataset.id;
+  if (b.dataset.a === 'add') addMediaToTimeline(id);
+  else if (await confirmBox('এই ফাইল আর টাইমলাইনে এর সব ক্লিপ মুছে ফেলবেন?')) {
+    for (const tr of st.p.tracks) tr.clips = tr.clips.filter(c => c.media !== id);
+    delete st.p.media[id]; commit('all'); pv.refresh();
+  }
+});
+
+// ---------- text, fx, sound presets ----------
+const TEXT_PRESETS = [
+  { n: 'আরবি আয়াত', d: 'بِسْمِ ٱللَّهِ', ar: true, c: { text: 'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ', font: 'Amiri', size: 58, weight: 700, color: '#ffffff', y: .32, shadow: true } },
+  { n: 'বাংলা অর্থ', d: 'আয়াতের অনুবাদ', c: { text: 'পরম করুণাময় অতি দয়ালু আল্লাহর নামে', font: 'Hind Siliguri', size: 34, weight: 600, color: '#ffffff', y: .47, shadow: true } },
+  { n: 'আয়াত + অর্থ', d: 'দুটো একসাথে', both: true },
+  { n: 'শিরোনাম', d: 'সূরার নাম', c: { text: 'সূরা আল-মু\'মিনূন', font: 'Hind Siliguri', size: 60, weight: 700, color: '#f2c14e', y: .14, shadow: true } },
+  { n: 'নাম / চ্যানেল', d: 'নিচে ছোট লেখা', c: { text: 'তেলাওয়াত: আপনার নাম', font: 'Hind Siliguri', size: 26, weight: 600, color: '#ffffff', y: .9, bg: '#000000', bgA: .45 } },
+  { n: 'সাধারণ লেখা', d: 'যা খুশি লিখুন', c: { text: 'আপনার লেখা', font: 'Hind Siliguri', size: 44, weight: 700, color: '#ffffff', y: .5, strokeW: 2, stroke: '#000000' } },
+];
+$('textPresets').innerHTML = TEXT_PRESETS.map((p, i) => `<button class="preset" data-i="${i}"><b>${p.n}</b><small class="${p.ar ? 'ar' : ''}">${p.d}</small></button>`).join('');
+function placeOnFreeTrack(kind, clip) {
+  let tr = st.p.tracks.find(t => t.kind === kind && !t.locked && !t.clips.some(c => c.start < clip.start + clip.dur && clip.start < c.start + c.dur));
+  if (!tr) { tr = mkTrack(kind); insertTrack(tr); }
+  addClip(tr, clip); return tr;
+}
+const baseText = () => ({ id: uid(), start: st.t, dur: 5, x: .5, y: .5, size: 44, font: 'Hind Siliguri', weight: 700, color: '#ffffff', strokeW: 0, stroke: '#000000', shadow: false, bg: '', bgA: .5, lineH: 1.35, fadeIn: .4, fadeOut: .4 });
+$('textPresets').addEventListener('click', e => {
+  const b = e.target.closest('.preset'); if (!b) return; const p = TEXT_PRESETS[+b.dataset.i];
+  const list = p.both ? [TEXT_PRESETS[0].c, TEXT_PRESETS[1].c] : [p.c];
+  let last = null; for (const c of list) { last = { ...baseText(), ...c }; placeOnFreeTrack('text', last); }
+  st.sel = last.id; commit('all'); pv.draw(); showInspectorOnMobile();
+});
+const FX_PRESETS = [
+  { fx: 'delogo', d: 'লোগো/লেখা মুছে আশপাশের রঙে ভরে দেয়', r: { x: .7, y: .85, w: .27, h: .11 }, amt: 50, whole: true },
+  { fx: 'blur', d: 'মুখ, নম্বর বা কোনো জিনিস ঝাপসা', r: { x: .38, y: .32, w: .24, h: .3 }, amt: 50 },
+  { fx: 'pixelate', d: 'চৌকো চৌকো মোজাইক', r: { x: .38, y: .32, w: .24, h: .3 }, amt: 50 },
+  { fx: 'box', d: 'রঙ দিয়ে পুরো ঢেকে দিন', r: { x: .7, y: .85, w: .27, h: .11 }, amt: 100, color: '#000000' },
+];
+$('fxPresets').innerHTML = FX_PRESETS.map((p, i) => `<button class="preset" data-i="${i}"><b>${FX_NAMES[p.fx]}</b><small>${p.d}</small></button>`).join('');
+$('fxPresets').addEventListener('click', e => {
+  const b = e.target.closest('.preset'); if (!b) return; const p = FX_PRESETS[+b.dataset.i];
+  const whole = p.whole && contentDuration() > 0;
+  const clip = { id: uid(), fx: p.fx, ...p.r, amt: p.amt, color: p.color || '#000000', start: whole ? 0 : st.t, dur: whole ? contentDuration() : 5, fadeIn: 0, fadeOut: 0 };
+  placeOnFreeTrack('fx', clip); st.sel = clip.id; commit('all'); pv.draw(); showInspectorOnMobile();
+  if (p.fx === 'delogo') toast('প্রিভিউতে হলুদ বক্সটা টেনে ওয়াটারমার্কের উপর বসান।');
+});
+$('enhPresets').innerHTML = Object.entries(ENH_PRESETS).map(([k, p]) => `<button class="preset" data-k="${k}"><b>${p.n}</b><small>প্রতিধ্বনি ${p.s.rev}%${p.s.echo ? ', ইকো ' + p.s.echo + '%' : ''}</small></button>`).join('');
+function soundTargets() {
+  const f = st.sel && findClip(st.sel);
+  if (f && (f.track.kind === 'audio' || f.track.kind === 'video') && f.clip.media && st.media[f.clip.media]?.buffer) return [f.clip];
+  const all = []; for (const tr of st.p.tracks) if (tr.kind === 'audio' || tr.kind === 'video') for (const c of tr.clips) if (st.media[c.media]?.buffer) all.push(c);
+  return all;
+}
+$('enhPresets').addEventListener('click', e => {
+  const b = e.target.closest('.preset'); if (!b) return; const ts = soundTargets();
+  if (!ts.length) return toast('শব্দসহ কোনো ক্লিপ নেই।');
+  for (const c of ts) c.enh = { preset: b.dataset.k, ...ENH_PRESETS[b.dataset.k].s };
+  commit('clips'); pv.refresh(); toast(`${ts.length}টি ক্লিপে "${ENH_PRESETS[b.dataset.k].n}" সাউন্ড লাগানো হয়েছে`);
+});
+$('enhOff').onclick = () => { const ts = soundTargets(); for (const c of ts) c.enh = null; commit('clips'); pv.refresh(); toast('সাউন্ড উন্নতি বন্ধ করা হয়েছে'); };
+
+// ---------- tabs ----------
+document.querySelector('.tabs').addEventListener('click', e => {
+  const b = e.target.closest('[data-tab]'); if (!b) return;
+  for (const x of document.querySelectorAll('.tabs button')) x.setAttribute('aria-selected', String(x === b));
+  for (const p of document.querySelectorAll('.tabp')) p.hidden = p.id !== 'tab-' + b.dataset.tab;
+  if (b.dataset.tab === 'project') renderProject();
+});
+function showInspectorOnMobile() { if (matchMedia('(max-width:760px)').matches) $('insp').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
+
+// ---------- generic form ----------
+// field: {k, l, t:'range'|'num'|'color'|'sel'|'text'|'area'|'chk', min,max,step,u, o:[[v,l]], get, set}
+function formHTML(fields, prefix) {
+  return fields.map((f, i) => {
+    const id = `${prefix}_${i}`;
+    if (f.t === 'pair') return `<div class="pair">${formHTML(f.f, id)}</div>`;
+    const v = f.get ? f.get() : null;
+    if (f.t === 'chk') return `<label class="chk"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}> ${f.l}</label>`;
+    if (f.t === 'btns') return `<div class="btnrow">${f.b.map((b, j) => `<button type="button" id="${id}_${j}">${b[0]}</button>`).join('')}</div>`;
+    if (f.t === 'head') return `<div class="sec"><b>${f.l}</b></div>`;
+    let inp = '';
+    if (f.t === 'range') inp = `<input type="range" id="${id}" min="${f.min}" max="${f.max}" step="${f.step}" value="${v}">`;
+    else if (f.t === 'num') inp = `<input type="number" id="${id}" min="${f.min ?? ''}" max="${f.max ?? ''}" step="${f.step ?? .1}" value="${+(+v).toFixed(3)}">`;
+    else if (f.t === 'color') inp = `<input type="color" id="${id}" value="${v || '#000000'}">`;
+    else if (f.t === 'sel') inp = `<select id="${id}">${f.o.map(([ov, ol]) => `<option value="${esc(ov)}" ${String(ov) === String(v) ? 'selected' : ''}>${esc(ol)}</option>`).join('')}</select>`;
+    else if (f.t === 'text') inp = `<input type="text" id="${id}" value="${esc(v)}">`;
+    else if (f.t === 'area') inp = `<textarea id="${id}" dir="auto">${esc(v)}</textarea>`;
+    const out = f.t === 'range' ? `<output id="${id}_o">${fmtVal(f, v)}</output>` : '';
+    return `<label class="fld"><span>${f.l}${out}</span>${inp}</label>`;
+  }).join('');
+}
+const fmtVal = (f, v) => (f.fmt ? f.fmt(v) : (f.step < 1 ? (+v).toFixed(f.step < .1 ? 2 : 1) : Math.round(v))) + (f.u || '');
+function bindForm(fields, prefix, after) {
+  fields.forEach((f, i) => {
+    const id = `${prefix}_${i}`;
+    if (f.t === 'pair') return bindForm(f.f, id, after);
+    if (f.t === 'btns') return f.b.forEach((b, j) => $(`${id}_${j}`).onclick = b[1]);
+    if (f.t === 'head') return;
+    const el = $(id); if (!el) return;
+    const val = () => f.t === 'chk' ? el.checked : (f.t === 'range' || f.t === 'num') ? +el.value : el.value;
+    el.addEventListener('input', () => { if (f.t === 'num' && el.value === '') return; f.set(val()); if (f.t === 'range') $(id + '_o').textContent = fmtVal(f, val()); after(false, f); });
+    el.addEventListener('change', () => { f.set(val()); after(true, f); });
+  });
+}
+
+// ---------- inspector ----------
+let inspKey = '';
+function renderInspector(force) {
+  const f = st.sel && findClip(st.sel);
+  const tr = !f && st.selTrack && st.p.tracks.find(t => t.id === st.selTrack);
+  const key = f ? 'c' + f.clip.id : tr ? 't' + tr.id : '';
+  if (!force && key === inspKey && document.activeElement && $('insp').contains(document.activeElement)) return;
+  inspKey = key;
+  const body = $('inspBody');
+  if (tr) return trackInspector(tr, body);
+  if (!f) { body.innerHTML = '<p class="hint">টাইমলাইনে বা প্রিভিউতে কোনো ক্লিপ নির্বাচন করলে এখানে তার সেটিং দেখাবে। ট্র্যাকের নামে চাপলে ট্র্যাকের সেটিং আসবে।</p>'; return; }
+  const c = f.clip, kind = f.track.kind, P = (k, d) => ({ get: () => c[k] ?? d, set: v => c[k] = v });
+  const live = () => { pv.draw(); drawOverlay(); };
+  const fields = [];
+  let title = '';
+  if (kind === 'text') {
+    title = 'টেক্সট';
+    fields.push({ t: 'area', l: 'লেখা (একাধিক লাইন দিতে Enter)', ...P('text', '') },
+      { t: 'sel', l: 'ফন্ট', o: FONTS.map(x => [x.v, x.l]), ...P('font', 'Hind Siliguri') },
+      { t: 'pair', f: [{ t: 'range', l: 'আকার', min: 10, max: 160, step: 1, ...P('size', 44) }, { t: 'color', l: 'রঙ', ...P('color', '#ffffff') }] },
+      { t: 'pair', f: [{ t: 'chk', l: 'মোটা', get: () => (c.weight || 700) >= 600, set: v => c.weight = v ? 700 : 400 }, { t: 'chk', l: 'ছায়া', ...P('shadow', false) }] },
+      { t: 'pair', f: [{ t: 'range', l: 'আউটলাইন', min: 0, max: 8, step: .5, ...P('strokeW', 0) }, { t: 'color', l: 'আউটলাইনের রঙ', ...P('stroke', '#000000') }] },
+      { t: 'pair', f: [{ t: 'chk', l: 'পেছনে বক্স', get: () => !!c.bg, set: v => c.bg = v ? (c.bg || '#000000') : '' }, { t: 'color', l: 'বক্সের রঙ', get: () => c.bg || '#000000', set: v => c.bg = v }] },
+      { t: 'range', l: 'বক্সের ঘনত্ব', min: 0, max: 1, step: .05, ...P('bgA', .5), fmt: v => Math.round(v * 100), u: '%' },
+      { t: 'range', l: 'লাইনের ফাঁক', min: .8, max: 2.5, step: .05, ...P('lineH', 1.35) },
+      { t: 'pair', f: [{ t: 'range', l: 'বাম-ডান', min: 0, max: 1, step: .005, ...P('x', .5), fmt: v => Math.round(v * 100), u: '%' }, { t: 'range', l: 'উপর-নিচ', min: 0, max: 1, step: .005, ...P('y', .5), fmt: v => Math.round(v * 100), u: '%' }] },
+      { t: 'btns', b: [['মাঝখানে আনুন', () => { c.x = .5; c.y = .5; commit('clips'); renderInspector(true); live(); }], ['পুরো ভিডিও জুড়ে', () => { c.start = 0; c.dur = Math.max(1, contentDuration()); commit('clips'); renderInspector(true); live(); }]] });
+  } else if (kind === 'fx') {
+    title = 'ইফেক্ট';
+    fields.push({ t: 'sel', l: 'ধরন', o: Object.entries(FX_NAMES), ...P('fx', 'blur') },
+      { t: 'range', l: c.fx === 'box' ? 'ঘনত্ব' : c.fx === 'delogo' ? 'মসৃণতা' : 'মাত্রা', min: 0, max: 100, step: 1, u: '%', ...P('amt', 50) });
+    if (c.fx === 'box') fields.push({ t: 'color', l: 'রঙ', ...P('color', '#000000') });
+    const pct = { min: 0, max: 1, step: .002, fmt: v => Math.round(v * 100), u: '%' };
+    fields.push({ t: 'pair', f: [{ t: 'range', l: 'বাম থেকে', ...pct, ...P('x', 0) }, { t: 'range', l: 'উপর থেকে', ...pct, ...P('y', 0) }] },
+      { t: 'pair', f: [{ t: 'range', l: 'চওড়া', ...pct, ...P('w', .2) }, { t: 'range', l: 'উচ্চতা', ...pct, ...P('h', .2) }] },
+      { t: 'btns', b: [['পুরো ভিডিও জুড়ে', () => { c.start = 0; c.dur = Math.max(1, contentDuration()); commit('clips'); renderInspector(true); live(); }]] });
+  } else {
+    const m = st.p.media[c.media] || {};
+    title = esc(m.name || 'ক্লিপ');
+    if (kind === 'video') {
+      fields.push({ t: 'sel', l: 'ফ্রেমে বসানো', o: [['contain', 'পুরোটা দেখান'], ['cover', 'ফ্রেম ভরে দিন'], ['stretch', 'টেনে মিলান']], ...P('fit', 'contain') },
+        { t: 'pair', f: [{ t: 'range', l: 'আকার', min: .1, max: 4, step: .01, ...P('scale', 1), fmt: v => Math.round(v * 100), u: '%' }, { t: 'range', l: 'স্বচ্ছতা', min: 0, max: 1, step: .01, ...P('opacity', 1), fmt: v => Math.round(v * 100), u: '%' }] },
+        { t: 'pair', f: [{ t: 'range', l: 'বাম-ডান', min: -1, max: 1, step: .005, ...P('x', 0), fmt: v => Math.round(v * 100), u: '%' }, { t: 'range', l: 'উপর-নিচ', min: -1, max: 1, step: .005, ...P('y', 0), fmt: v => Math.round(v * 100), u: '%' }] });
+    }
+    if (st.media[c.media]?.buffer) {
+      fields.push({ t: 'range', l: 'ভলিউম', min: 0, max: 2, step: .01, ...P('vol', 1), fmt: v => Math.round(v * 100), u: '%' });
+      if (kind === 'video') fields.push({ t: 'btns', b: [['অডিও আলাদা ট্র্যাকে নিন', () => detachAudio(c)]] });
+      fields.push({ t: 'head', l: 'সাউন্ড উন্নতি' },
+        { t: 'sel', l: 'প্রিসেট', o: [['', 'বন্ধ'], ...Object.entries(ENH_PRESETS).map(([k, p]) => [k, p.n]), ['custom', 'নিজের মতো']], get: () => c.enh ? (c.enh.preset || 'custom') : '', set: v => { c.enh = v === '' ? null : v === 'custom' ? { ...(c.enh || ENH_PRESETS.masjid.s), preset: 'custom' } : { preset: v, ...ENH_PRESETS[v].s }; } });
+      if (c.enh) for (const k of ENH_CTL) fields.push({ t: 'range', l: k.l, min: k.min, max: k.max, step: k.step, u: k.u, get: () => c.enh[k.k], set: v => { c.enh[k.k] = v; c.enh.preset = 'custom'; } });
+    }
+  }
+  const timeF = [{ t: 'head', l: 'সময়' },
+  { t: 'pair', f: [{ t: 'num', l: 'শুরু (সেকেন্ড)', min: 0, step: .1, ...P('start', 0) }, { t: 'num', l: 'দৈর্ঘ্য (সেকেন্ড)', min: .1, step: .1, get: () => c.dur, set: v => { const mx = c.in !== undefined ? (st.p.media[c.media]?.duration ?? Infinity) - c.in : Infinity; c.dur = Math.max(.1, Math.min(v, mx)); } }] },
+  { t: 'pair', f: [{ t: 'num', l: 'ধীরে আসা (সে)', min: 0, step: .1, ...P('fadeIn', 0) }, { t: 'num', l: 'ধীরে যাওয়া (সে)', min: 0, step: .1, ...P('fadeOut', 0) }] },
+  { t: 'btns', b: [['প্লেহেডে কাটুন', splitSel], ['ডুপ্লিকেট', duplicateSel], ['মুছুন', deleteSel]] }];
+  const all = [...fields, ...timeF];
+  body.innerHTML = `<h2>${title}</h2><p class="hint">${KIND_NAMES[kind]} লেয়ার · ${esc(f.track.name)}</p><div class="form">${formHTML(all, 'f')}</div>`;
+  bindForm(all, 'f', (final, fld) => {
+    const structural = fld && (fld.l === 'প্রিসেট' || fld.l === 'ধরন' || fld.l === 'পেছনে বক্স');
+    if (final) { commit('clips'); if (kind === 'audio' || kind === 'video') pv.refresh(); if (structural) renderInspector(true); }
+    else live();
+    if (fld && /শুরু|দৈর্ঘ্য|ধীরে|লেখা/.test(fld.l)) renderTL();
+  });
+}
+function trackInspector(tr, body) {
+  const fields = [{ t: 'text', l: 'নাম', get: () => tr.name, set: v => tr.name = v }];
+  if (tr.kind === 'audio' || tr.kind === 'video') fields.push({ t: 'range', l: 'ট্র্যাকের ভলিউম', min: 0, max: 2, step: .01, get: () => tr.vol ?? 1, set: v => tr.vol = v, fmt: v => Math.round(v * 100), u: '%' });
+  fields.push({ t: 'btns', b: [['উপরে', () => moveTrack(tr, -1)], ['নিচে', () => moveTrack(tr, 1)], [`নতুন ${KIND_NAMES[tr.kind]} ট্র্যাক`, () => { const n = mkTrack(tr.kind); insertTrack(n); commit('tracks'); }], ['ট্র্যাক মুছুন', async () => {
+    if (tr.clips.length && !await confirmBox(`"${tr.name}" ট্র্যাক আর এর ${tr.clips.length}টি ক্লিপ মুছবেন?`)) return;
+    st.p.tracks.splice(st.p.tracks.indexOf(tr), 1); st.selTrack = null; commit('all'); pv.refresh();
+  }]] });
+  body.innerHTML = `<h2>ট্র্যাক</h2><p class="hint">${KIND_NAMES[tr.kind]} লেয়ার। উপরের লেয়ার নিচের লেয়ারের উপরে দেখা যায়।</p><div class="form">${formHTML(fields, 'tk')}</div>`;
+  bindForm(fields, 'tk', final => { if (final) commit('tracks'); pv.trackVolume(tr); });
+}
+function moveTrack(tr, d) { const a = st.p.tracks, i = a.indexOf(tr), j = i + d; if (j < 0 || j >= a.length) return; a.splice(i, 1); a.splice(j, 0, tr); commit('all'); pv.draw(); }
+function detachAudio(c) {
+  let tr = st.p.tracks.find(t => t.kind === 'audio' && !t.locked && !t.clips.some(x => x.start < c.start + c.dur && c.start < x.start + x.dur));
+  if (!tr) { tr = mkTrack('audio'); insertTrack(tr); }
+  addClip(tr, { id: uid(), media: c.media, start: c.start, dur: c.dur, in: c.in || 0, vol: c.vol ?? 1, fadeIn: 0, fadeOut: 0, enh: c.enh ? { ...c.enh } : null });
+  c.vol = 0; c.enh = null; commit('all'); pv.refresh(); toast('অডিও আলাদা ট্র্যাকে নেওয়া হয়েছে। এখন আলাদাভাবে কাটা, সরানো বা বন্ধ করা যাবে।');
+}
+
+// ---------- edit commands ----------
+function selTarget() { return st.sel && findClip(st.sel); }
+function splitSel() {
+  const t = pv.isPlaying() ? pv.now() : st.t;
+  let f = selTarget(); let done = 0;
+  if (f && t > f.clip.start && t < f.clip.start + f.clip.dur) { if (splitClip(f.clip.id, t)) done++; }
+  else for (const tr of st.p.tracks) { if (tr.locked) continue; for (const c of tr.clips.slice()) if (t > c.start + .03 && t < c.start + c.dur - .03 && splitClip(c.id, t)) done++; }
+  if (done) { commit('clips'); pv.refresh(); toast('কাটা হয়েছে'); } else toast('প্লেহেড কোনো ক্লিপের মাঝখানে রাখুন');
+}
+function deleteSel() { const f = selTarget(); if (!f || f.track.locked) return; removeClip(f.clip.id); st.sel = null; commit('all'); pv.refresh(); }
+function copySel() { const f = selTarget(); if (!f) return; st.clipboard = { kind: f.track.kind, clip: JSON.parse(JSON.stringify(f.clip)) }; toast('কপি হয়েছে, প্লেহেড সরিয়ে পেস্ট করুন'); }
+function paste() {
+  if (!st.clipboard) return toast('আগে কোনো ক্লিপ কপি করুন');
+  const c = { ...JSON.parse(JSON.stringify(st.clipboard.clip)), id: uid(), start: st.t };
+  placeOnFreeTrack(st.clipboard.kind, c); st.sel = c.id; commit('all'); pv.refresh();
+}
+function duplicateSel() { const f = selTarget(); if (!f) return; const c = { ...JSON.parse(JSON.stringify(f.clip)), id: uid(), start: f.clip.start + f.clip.dur }; addClip(f.track, c); st.sel = c.id; commit('all'); pv.refresh(); }
+$('bUndo').onclick = () => { undo(); pv.refresh(); }; $('bRedo').onclick = () => { redo(); pv.refresh(); };
+$('bSplit').onclick = splitSel; $('bDel').onclick = deleteSel; $('bCopy').onclick = copySel; $('bPaste').onclick = paste;
+$('bPlay').onclick = () => pv.toggle(); $('bStart').onclick = () => pv.seek(0);
+$('bZoomIn').onclick = () => zoom(1.4); $('bZoomOut').onclick = () => zoom(1 / 1.4); $('bFit').onclick = fit;
+const playIco = { play: '<path d="M7 4l13 8-13 8z"/>', pause: '<path d="M7 4h4v16H7zM14 4h4v16h-4z"/>' };
+setInterval(() => { const p = pv.isPlaying(); const ic = $('playIco'); if (ic.dataset.s !== String(p)) { ic.innerHTML = p ? playIco.pause : playIco.play; ic.dataset.s = String(p); } }, 100);
+
+addEventListener('keydown', e => {
+  if (e.target.closest('input,textarea,select,[contenteditable]') || $('exportDlg').open) return;
+  const k = e.key, mod = e.ctrlKey || e.metaKey;
+  if (k === ' ') { e.preventDefault(); pv.toggle(); }
+  else if (mod && k.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); pv.refresh(); }
+  else if (mod && k.toLowerCase() === 'y') { e.preventDefault(); redo(); pv.refresh(); }
+  else if (mod && k.toLowerCase() === 'c') copySel();
+  else if (mod && k.toLowerCase() === 'v') paste();
+  else if (mod && k.toLowerCase() === 'd') { e.preventDefault(); duplicateSel(); }
+  else if (k === 's' || k === 'S') splitSel();
+  else if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); deleteSel(); }
+  else if (k === 'Home') pv.seek(0);
+  else if (k === 'End') pv.seek(projectDuration());
+  else if (k === 'ArrowLeft') pv.seek(st.t - (e.shiftKey ? 1 : 1 / st.p.fps));
+  else if (k === 'ArrowRight') pv.seek(st.t + (e.shiftKey ? 1 : 1 / st.p.fps));
+  else if (k === '+' || k === '=') zoom(1.4); else if (k === '-') zoom(1 / 1.4);
+});
+
+// ---------- preview overlay: select, move, resize on the canvas ----------
+const ov = $('overlay'), octx = ov.getContext('2d');
+function selRect(c, kind) {
+  const W = st.p.w, H = st.p.h;
+  if (kind === 'fx') return fxRect(c, W, H);
+  if (kind === 'text') { const L = textLayout(octx, c, W, H); return L.box; }
+  if (kind === 'video') return visualRect(c, W, H);
+  return null;
+}
+function drawOverlay() {
+  if (ov.width !== st.p.w || ov.height !== st.p.h) { ov.width = st.p.w; ov.height = st.p.h; }
+  octx.clearRect(0, 0, ov.width, ov.height);
+  const f = selTarget(); if (!f || !activeAt(f.clip, st.t)) return;
+  const r = selRect(f.clip, f.track.kind); if (!r) return;
+  const s = st.p.h / 360;
+  octx.strokeStyle = '#f2c14e'; octx.lineWidth = 1.5 * s; octx.setLineDash([6 * s, 4 * s]); octx.strokeRect(r.x, r.y, r.w, r.h); octx.setLineDash([]);
+  octx.fillStyle = '#f2c14e'; const hs = 7 * s;
+  for (const [x, y] of [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]]) octx.fillRect(x - hs / 2, y - hs / 2, hs, hs);
+}
+function canvasPt(e) { const b = ov.getBoundingClientRect(); return { x: (e.clientX - b.left) / b.width * st.p.w, y: (e.clientY - b.top) / b.height * st.p.h, k: st.p.w / b.width }; }
+let od = null;
+ov.addEventListener('pointerdown', e => {
+  const p = canvasPt(e), tol = 14 * p.k;
+  let f = selTarget(), r = f && activeAt(f.clip, st.t) ? selRect(f.clip, f.track.kind) : null, mode = null, corner = null;
+  if (r) {
+    for (const [cx, cy, n] of [[r.x, r.y, 'tl'], [r.x + r.w, r.y, 'tr'], [r.x, r.y + r.h, 'bl'], [r.x + r.w, r.y + r.h, 'br']]) if (Math.abs(p.x - cx) < tol && Math.abs(p.y - cy) < tol) { mode = 'resize'; corner = n; }
+    if (!mode && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) mode = 'move';
+  }
+  if (!mode) { // pick the top-most visible clip under the pointer
+    f = null;
+    for (const tr of st.p.tracks) {
+      if (tr.hidden || tr.kind === 'audio') continue;
+      for (const c of tr.clips) { if (!activeAt(c, st.t)) continue; const rr = selRect(c, tr.kind); if (rr && p.x >= rr.x && p.x <= rr.x + rr.w && p.y >= rr.y && p.y <= rr.y + rr.h) { f = { clip: c, track: tr }; break; } }
+      if (f) break;
+    }
+    if (!f) { if (st.sel) { st.sel = null; emit('select'); renderTL(); } drawOverlay(); return; }
+    st.sel = f.clip.id; st.selTrack = null; emit('select'); renderTL(); r = selRect(f.clip, f.track.kind); mode = 'move';
+  }
+  if (f.track.locked) return;
+  ov.setPointerCapture(e.pointerId);
+  od = { f, mode, corner, p0: p, c0: JSON.parse(JSON.stringify(f.clip)), r0: r, moved: false };
+});
+ov.addEventListener('pointermove', e => {
+  if (!od) { const f = selTarget(); ov.style.cursor = f ? 'move' : 'default'; return; }
+  const p = canvasPt(e), dx = p.x - od.p0.x, dy = p.y - od.p0.y, W = st.p.w, H = st.p.h, c = od.f.clip, c0 = od.c0, kind = od.f.track.kind;
+  if (Math.abs(dx) + Math.abs(dy) > 2) od.moved = true;
+  if (od.mode === 'move') {
+    if (kind === 'fx') { c.x = clamp(c0.x + dx / W, -c0.w + .01, .99); c.y = clamp(c0.y + dy / H, -c0.h + .01, .99); }
+    else if (kind === 'text') { c.x = clamp(c0.x + dx / W, 0, 1); c.y = clamp(c0.y + dy / H, 0, 1); }
+    else { c.x = c0.x + dx / W; c.y = c0.y + dy / H; }
+  } else {
+    const r = od.r0, sx = od.corner.includes('l') ? -1 : 1, sy = od.corner.includes('t') ? -1 : 1;
+    if (kind === 'fx') {
+      let x0 = r.x, y0 = r.y, x1 = r.x + r.w, y1 = r.y + r.h;
+      if (sx < 0) x0 += dx; else x1 += dx; if (sy < 0) y0 += dy; else y1 += dy;
+      c.x = Math.min(x0, x1) / W; c.y = Math.min(y0, y1) / H; c.w = Math.max(4, Math.abs(x1 - x0)) / W; c.h = Math.max(4, Math.abs(y1 - y0)) / H;
+    } else {
+      const grow = (sx * dx / r.w + sy * dy / r.h) / 2 * 2, k = Math.max(.1, 1 + grow);
+      if (kind === 'text') c.size = clamp(c0.size * k, 8, 300); else c.scale = clamp((c0.scale ?? 1) * k, .05, 8);
+    }
+  }
+  pv.draw(); drawOverlay();
+});
+ov.addEventListener('pointerup', () => { if (od && od.moved) commit('clips'); od = null; });
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+// ---------- project panel ----------
+const SIZES = [['1280x720', 'ইউটিউব 720p (১৬:৯)'], ['1920x1080', 'ইউটিউব 1080p (১৬:৯)'], ['1080x1920', 'শর্টস / রিলস (৯:১৬)'], ['720x1280', 'শর্টস 720p (৯:১৬)'], ['1080x1080', 'বর্গাকার (১:১)'], ['1080x1350', 'ফেসবুক পোস্ট (৪:৫)']];
+function renderProject() {
+  const p = st.p, cur = `${p.w}x${p.h}`, sizes = SIZES.some(s => s[0] === cur) ? SIZES : [[cur, `${p.w} × ${p.h} (ভিডিওর মাপে)`], ...SIZES];
+  const fields = [{ t: 'text', l: 'প্রজেক্টের নাম', get: () => p.name, set: v => { p.name = v; $('pname').textContent = v; } },
+  { t: 'sel', l: 'ভিডিওর মাপ', o: sizes, get: () => cur, set: v => { const [w, h] = v.split('x').map(Number); p.w = w; p.h = h; pv.resize(); } },
+  { t: 'sel', l: 'ফ্রেম রেট', o: [[24, '24 fps'], [25, '25 fps'], [30, '30 fps'], [60, '60 fps']], get: () => p.fps, set: v => p.fps = +v },
+  { t: 'color', l: 'পেছনের রঙ', get: () => p.bg, set: v => p.bg = v }];
+  $('projForm').innerHTML = formHTML(fields, 'pj');
+  bindForm(fields, 'pj', final => { pv.draw(); drawOverlay(); if (final) commit('project'); });
+}
+$('bNew').onclick = async () => {
+  if (!await confirmBox('বর্তমান প্রজেক্ট আর সব ফাইল মুছে নতুন প্রজেক্ট শুরু করবেন?')) return;
+  pv.pause(); pv.dropElements(); await clearSaved();
+  for (const m of Object.values(st.media)) URL.revokeObjectURL(m.url);
+  st.media = {}; st.p = newProject(); st.sel = null; st.selTrack = null; st.t = 0; resetHistory(); pv.resize(); emit('all'); renderProject();
+};
+
+// ---------- export dialog ----------
+const dlg = $('exportDlg'); let abort = null;
+$('bExport').onclick = async () => {
+  if (projectDuration() <= 0) return toast('আগে কিছু ফাইল যোগ করুন');
+  $('exName').value = (st.p.name && st.p.name !== 'নতুন প্রজেক্ট' ? st.p.name : 'tilawat').replace(/[\\/:*?"<>|]+/g, '_');
+  $('exMsg').textContent = ''; $('exProg').hidden = true; $('exGo').disabled = false; dlg.showModal();
+  const cap = await capabilities();
+  $('exInfo').textContent = `${st.p.w}×${st.p.h} · ${st.p.fps} fps · ${fmtTime(projectDuration())}` + (cap.video ? ` · ভিডিও কোডেক ${cap.vcodec.toUpperCase()}, অডিও ${cap.acodec ? cap.acodec.toUpperCase() : 'নেই'}` : ' · এই ব্রাউজারে MP4 তৈরি সম্ভব নয়, Chrome ব্যবহার করুন');
+};
+$('exCancel').onclick = () => { if (abort) { abort.abort(); } else dlg.close(); };
+$('exGo').onclick = async () => {
+  const fmt = new FormData($('exportForm')).get('fmt'), name = ($('exName').value || 'tilawat').trim();
+  const target = $('exLoud').checked ? -14 : null;
+  pv.pause(); abort = new AbortController(); const signal = abort.signal;
+  $('exGo').disabled = true; $('exProg').hidden = false; $('exProg').value = 0; $('exCancel').textContent = 'বাতিল';
+  const prog = (v, m) => { $('exProg').value = v; if (m) $('exMsg').textContent = m; };
+  try {
+    await fontsReady();
+    let r;
+    if (fmt === 'mp4') r = await exportVideo({ quality: $('exQ').value, target, onProgress: prog, signal });
+    else if (fmt === 'png') r = await exportStill(st.t);
+    else { prog(0, 'অডিও তৈরি হচ্ছে…'); r = await exportAudio(fmt, { target, onProgress: v => prog(v), signal }); }
+    prog(1, 'সেভ হচ্ছে…');
+    const where = await saveBlob(r.blob, `${name}.${r.ext}`);
+    $('exMsg').textContent = `সেভ হয়েছে: ${where} (${(r.blob.size / 1048576).toFixed(1)} MB)`;
+  } catch (e) {
+    const m = String(e && e.message || e);
+    $('exMsg').textContent = m === 'cancel' ? 'বাতিল করা হয়েছে।' : m === 'venc' ? 'এই ব্রাউজারে ভিডিও এনকোড করা যাচ্ছে না। কম্পিউটার বা অ্যান্ড্রয়েডে Chrome-এর নতুন সংস্করণ ব্যবহার করুন।' : m === 'lib' ? 'প্রয়োজনীয় লাইব্রেরি লোড হয়নি, পেজটি আবার খুলুন।' : 'এক্সপোর্টে সমস্যা: ' + m;
+    console.error(e);
+  } finally { abort = null; $('exGo').disabled = false; $('exCancel').textContent = 'বন্ধ করুন'; }
+};
+async function fontsReady() {
+  const fams = new Set(); for (const tr of st.p.tracks) if (tr.kind === 'text') for (const c of tr.clips) fams.add(c.font || 'Hind Siliguri');
+  try { await Promise.all([...fams].map(f => document.fonts.load(`700 40px "${f}"`))); await document.fonts.ready; } catch (e) { }
+}
+
+// ---------- refresh on change ----------
+onChange(what => {
+  if (what !== 'select') renderTL();
+  if (what === 'all' || what === 'select' || what === 'clips' || what === 'tracks') renderInspector(what !== 'clips');
+  if (what === 'all') renderMedia();
+  $('bUndo').disabled = !canUndo(); $('bRedo').disabled = !canRedo();
+  $('bSplit').disabled = $('bCopy').disabled = $('bDel').disabled = false;
+  $('empty').hidden = projectDuration() > 0;
+  $('pname').textContent = st.p.name;
+  pv.draw(); drawOverlay(); onTime(st.t);
+});
+
+// ---------- boot ----------
+initTimeline($('timeline'), {
+  seek: t => pv.seek(t),
+  live: () => { pv.draw(); drawOverlay(); },
+  trackChanged: tr => { pv.trackVolume(tr); pv.draw(); },
+});
+pv.initPreview($('view'), onTime);
+document.fonts && document.fonts.ready.then(() => pv.draw());
+document.addEventListener('pointerdown', () => { try { audioCtx().resume(); } catch (e) { } }, { once: true });
+
+(async () => {
+  const saved = await loadSaved();
+  if (saved && saved.tracks) {
+    st.p = saved; resetHistory(); pv.resize();
+    if (Object.keys(saved.media || {}).length) {
+      toast('আগের প্রজেক্ট খোলা হচ্ছে…', 60000);
+      const missing = await restoreMedia();
+      toast(missing.length ? `কিছু ফাইল পাওয়া যায়নি: ${missing.join(', ')}` : 'আগের প্রজেক্ট খোলা হয়েছে');
+    }
+  }
+  emit('all'); fit();
+})();
+addEventListener('beforeunload', () => { saveNow(); });
+addEventListener('resize', () => drawOverlay());
+
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !/claude|anthropic/.test(location.hostname) && !(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) {
+  navigator.serviceWorker.register('sw.js').catch(() => { });
+}
+window.__app = { st, importFiles, exportVideo, exportAudio, splitSel, commit, pv, findClip };
