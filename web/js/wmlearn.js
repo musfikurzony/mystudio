@@ -1,0 +1,79 @@
+// Learn a semi-transparent watermark (like "clideo.com") from many frames, so it can be
+// subtracted exactly instead of painted over. obs = a*255 + (1-a)*bg  =>  bg = (obs - a*255) / (1-a)
+import { st } from './state.js';
+import { drawFrame, activeAt, wmBox } from './render.js';
+import { SeekSource } from './framesrc.js';
+
+export async function learnWatermark(fx, onProgress = () => { }) {
+  const W = st.p.w, H = st.p.h, B = wmBox(fx, W, H); if (!B) throw new Error('box');
+  const { x0, y0, w, h } = B, S = w + 2, R = h + 2;
+  // sample times where some video is visible under the box
+  const vids = st.p.tracks.filter(t => t.kind === 'video' && !t.hidden).flatMap(t => t.clips);
+  const K = 40, times = [];
+  for (let i = 0; i < K * 3 && times.length < K; i++) {
+    const t = fx.start + (i + .5) / (K * 3) * fx.dur;
+    if (i % 3 === 1 && vids.some(c => activeAt(c, t))) times.push(t);
+  }
+  if (times.length < 6) throw new Error('few');
+  const srcs = new Map(), cv = new OffscreenCanvas(W, H), ctx = cv.getContext('2d', { willReadFrequently: true });
+  const saved = st.p.tracks.map(t => t.hidden);
+  const frames = [];
+  try {
+    st.p.tracks.forEach(t => { if (t.kind !== 'video') t.hidden = true; });
+    for (let k = 0; k < times.length; k++) {
+      const t = times[k], vis = new Map();
+      for (const c of vids) {
+        if (!activeAt(c, t)) continue; const m = st.media[c.media]; if (!m) continue;
+        if (m.kind === 'image') { vis.set(c.id, m.img); continue; }
+        let s = srcs.get(c.media); if (!s) { s = await SeekSource.create(m.url); srcs.set(c.media, s); }
+        vis.set(c.id, await s.frameAt((c.in || 0) + (t - c.start)));
+      }
+      if (!vis.size) continue;
+      drawFrame(ctx, t, cl => vis.get(cl.id) || null);
+      frames.push(ctx.getImageData(x0 - 1, y0 - 1, S, R).data.slice());
+      onProgress((k + 1) / times.length);
+    }
+  } finally {
+    st.p.tracks.forEach((t, i) => t.hidden = saved[i]);
+    for (const s of srcs.values()) try { s.close(); } catch (e) { }
+  }
+  // per frame and channel: smooth background guess from the box border; alpha sample = (obs-est)/(255-est).
+  // A white watermark raises R, G and B by the same fraction; coloured lights do not.
+  const N = w * h, F = frames.length, sa = new Float32Array(F * N).fill(NaN), sp = new Float32Array(F * N).fill(NaN);
+  frames.forEach((d, f) => {
+    const est = new Float32Array(3);
+    for (let y = 1; y <= h; y++) for (let x = 1; x <= w; x++) {
+      const wl = 1 / x, wr = 1 / (w + 1 - x), wt = 1 / y, wb = 1 / (h + 1 - y), sum = wl + wr + wt + wb;
+      let lo = 1e9, hi = -1e9, tot = 0, ok = true;
+      for (let k = 0; k < 3; k++) {
+        const e = (d[(y * S) * 4 + k] * wl + d[(y * S + w + 1) * 4 + k] * wr + d[x * 4 + k] * wt + d[((h + 1) * S + x) * 4 + k] * wb) / sum;
+        if (255 - e < 30) { ok = false; break; }
+        const v = (d[(y * S + x) * 4 + k] - e) / (255 - e); lo = Math.min(lo, v); hi = Math.max(hi, v); tot += v;
+      }
+      if (!ok) continue; const i = f * N + (y - 1) * w + (x - 1); sa[i] = tot / 3; sp[i] = hi - lo;
+    }
+  });
+  const alpha = new Float32Array(N), spread = new Float32Array(N), tmp = [], tmp2 = [];
+  for (let i = 0; i < N; i++) {
+    tmp.length = 0; tmp2.length = 0;
+    for (let f = 0; f < F; f++) { const v = sa[f * N + i]; if (v === v) { tmp.push(v); tmp2.push(sp[f * N + i]); } }
+    if (tmp.length < 4) continue; tmp.sort((p, q) => p - q); tmp2.sort((p, q) => p - q);
+    alpha[i] = tmp[tmp.length >> 1]; spread[i] = tmp2[tmp2.length >> 1];
+  }
+  // the watermark's own opacity: the typical value among clearly-raised pixels
+  const strong = []; for (let i = 0; i < N; i++) if (alpha[i] > .25 && spread[i] < .12) strong.push(alpha[i]);
+  if (strong.length < 30) throw new Error('none');
+  strong.sort((p, q) => p - q); const a0 = strong[Math.floor(strong.length * .6)];
+  let mask = new Uint8Array(N);
+  for (let i = 0; i < N; i++) if (alpha[i] > a0 * .4 && alpha[i] < a0 * 1.45 && spread[i] < Math.max(.1, a0 * .3)) mask[i] = 1;
+  // drop isolated specks, then grow to cover anti-aliased edges and compression halos
+  const nb = (m, x, y) => { let n = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if ((dx || dy) && xx >= 0 && yy >= 0 && xx < w && yy < h && m[yy * w + xx]) n++; } return n; };
+  { const o = mask.slice(); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (mask[y * w + x] && nb(mask, x, y) < 3) o[y * w + x] = 0; mask = o; }
+  const grow = Math.max(1, Math.round(2 * H / 720));
+  for (let g = 0; g < grow; g++) { const o = mask.slice(); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!mask[y * w + x] && nb(mask, x, y)) o[y * w + x] = 1; mask = o; }
+  let bin = '', cnt = 0; for (let i = 0; i < N; i++) { bin += mask[i] ? '1' : '0'; cnt += mask[i]; }
+  if (cnt > N * .75) throw new Error('none');
+  return { x0, y0, w, h, W, H, m: rle(bin), a0: +a0.toFixed(3), n: F };
+}
+// run-length encode a 0/1 string: "count,count,..." alternating starting with 0s
+function rle(s) { const out = []; let c = '0', n = 0; for (const ch of s) { if (ch === c) n++; else { out.push(n); c = ch; n = 1; } } out.push(n); return out.join(','); }

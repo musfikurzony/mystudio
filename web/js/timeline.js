@@ -95,7 +95,7 @@ function drawRuler() {
   ruler.width = Math.max(1, W * dpr); ruler.height = 26 * dpr;
   const g = ruler.getContext('2d'); g.scale(dpr, dpr); g.clearRect(0, 0, W, 26);
   const t0 = scroller.scrollLeft / st.pps, steps = [.1, .2, .5, 1, 2, 5, 10, 15, 30, 60, 120, 300], step = steps.find(s => s * st.pps >= 70) || 600;
-  g.fillStyle = getComputedStyle(root).getPropertyValue('--mute') || '#aaa'; g.strokeStyle = g.fillStyle; g.font = '12px "Hind Siliguri", sans-serif';
+  g.fillStyle = getComputedStyle(root).getPropertyValue('--mute') || '#aaa'; g.strokeStyle = g.fillStyle; g.font = '12px Kalpurush, "Hind Siliguri", sans-serif';
   for (let t = Math.floor(t0 / step) * step; t < t0 + W / st.pps + step; t += step) {
     const x = (t - t0) * st.pps; if (x < -40) continue;
     g.beginPath(); g.moveTo(x + .5, 14); g.lineTo(x + .5, 26); g.stroke();

@@ -1,8 +1,9 @@
+@font-face{font-family:Kalpurush;src:url(vendor/kalpurush.woff2) format('woff2');font-weight:400 700;font-display:swap}
 :root{color-scheme:dark;--bg:#15121c;--panel:#1e1a27;--panel2:#292334;--line:#3a3348;--ink:#f1ecf6;--mute:#b3a9c2;--acc:#2ec4b6;--acc2:#f2c14e;--bad:#ff6b6b;
   --cv:#3a6f8f;--ca:#3f8a5f;--ct:#8a5fb0;--cf:#b0705f;--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px)}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%}
-body{background:var(--bg);color:var(--ink);font:15px/1.45 "Hind Siliguri",system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 Kalpurush,"Hind Siliguri",system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
 button,select,input,textarea{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:2px solid var(--acc2);outline-offset:2px}

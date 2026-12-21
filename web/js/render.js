@@ -6,6 +6,7 @@ export const FONTS = [
   { v: 'Amiri', l: 'Amiri (আরবি)' },
   { v: 'Noto Naskh Arabic', l: 'Noto Naskh (আরবি)' },
   { v: 'Scheherazade New', l: 'Scheherazade (আরবি)' },
+  { v: 'Kalpurush', l: 'কালপুরুষ (বাংলা)' },
   { v: 'Hind Siliguri', l: 'Hind Siliguri (বাংলা)' },
   { v: 'Noto Serif Bengali', l: 'Noto Serif (বাংলা)' },
   { v: 'Inter', l: 'Inter (ইংরেজি)' },
@@ -37,7 +38,7 @@ const isArabic = s => /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.t
 
 export function textLayout(ctx, c, W, H) {
   const scale = H / 720, size = (c.size || 48) * scale;
-  ctx.font = `${c.weight || 700} ${size}px "${c.font || 'Hind Siliguri'}", "Noto Naskh Arabic", "Hind Siliguri", sans-serif`;
+  ctx.font = `${c.weight || 700} ${size}px "${c.font || 'Kalpurush'}", "Noto Naskh Arabic", "Kalpurush", sans-serif`;
   const lines = String(c.text || '').split('\n');
   const lh = size * (c.lineH || 1.35);
   const widths = lines.map(l => ctx.measureText(l).width);
@@ -62,23 +63,59 @@ function drawText(ctx, c, t, W, H) {
   ctx.restore();
 }
 
-// ffmpeg-style delogo: interpolate the hidden area from its border pixels.
-function delogo(ctx, r, W, H, amt) {
+// Watermark removal.
+// Learned mode: the watermark's transparency was measured from many frames (wmlearn.js), so it is
+// subtracted exactly and the picture underneath stays sharp. Otherwise: ffmpeg-style interpolation
+// of the whole box from its border pixels, softened by "smoothness".
+export function wmBox(c, W, H) {
+  const r = fxRect(c, W, H);
   const x0 = Math.max(1, Math.floor(r.x)), y0 = Math.max(1, Math.floor(r.y));
   const x1 = Math.min(W - 2, Math.ceil(r.x + r.w)), y1 = Math.min(H - 2, Math.ceil(r.y + r.h));
-  const w = x1 - x0 + 1, h = y1 - y0 + 1; if (w < 2 || h < 2) return;
+  const w = x1 - x0 + 1, h = y1 - y0 + 1; return w < 2 || h < 2 ? null : { x0, y0, w, h };
+}
+const wmCache = new Map();
+function wmMask(m) {
+  let a = wmCache.get(m.m); if (a) return a;
+  a = new Uint8Array(m.w * m.h); let i = 0, v = 0; for (const n of m.m.split(',')) { a.fill(v, i, i + +n); i += +n; v ^= 1; }
+  if (wmCache.size > 20) wmCache.clear(); wmCache.set(m.m, a); return a;
+}
+const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]];
+const grain = (x, y) => { const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return s - Math.floor(s); };
+export const wmValid = (c, W, H) => { const m = c.wm, B = wmBox(c, W, H); return !!(m && m.m && B && m.W === W && m.H === H && m.x0 === B.x0 && m.y0 === B.y0 && m.w === B.w && m.h === B.h); };
+function delogo(ctx, c, W, H) {
+  const B = wmBox(c, W, H); if (!B) return; const { x0, y0, w, h } = B;
   const img = ctx.getImageData(x0 - 1, y0 - 1, w + 2, h + 2), d = img.data, S = w + 2;
-  const px = (x, y, k) => d[(y * S + x) * 4 + k];
-  const out = new Uint8ClampedArray(d);
+  if (c.mode !== 'classic' && wmValid(c, W, H)) {
+    // rebuild only the measured letter strokes: each pixel is interpolated from the nearest
+    // clean pixels to its left, right, top and bottom (weighted by closeness)
+    const M = wmMask(c.wm), N = S * (h + 2), hole = new Uint8Array(N);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (M[y * w + x]) hole[(y + 1) * S + x + 1] = 1;
+    const src = new Uint8ClampedArray(d), acc = [0, 0, 0];
+    for (let y = 1; y <= h; y++) for (let x = 1; x <= w; x++) {
+      const i = y * S + x; if (!hole[i]) continue; let tw = 0; acc[0] = acc[1] = acc[2] = 0;
+      for (const [dx, dy] of DIRS) {
+        let xx = x, yy = y, n = 0;
+        do { xx += dx; yy += dy; n++; } while (xx > 0 && yy > 0 && xx <= w && yy <= h && hole[yy * S + xx] && n < 60);
+        const q = (yy * S + xx) * 4, wq = 1 / (n * n);
+        acc[0] += src[q] * wq; acc[1] += src[q + 1] * wq; acc[2] += src[q + 2] * wq; tw += wq;
+      }
+      d[i * 4] = acc[0] / tw; d[i * 4 + 1] = acc[1] / tw; d[i * 4 + 2] = acc[2] / tw;
+    }
+    const passes = 1 + Math.round((c.amt ?? 20) / 100 * 5);
+    for (let p = 0; p < passes; p++) for (let y = 1; y <= h; y++) for (let x = 1; x <= w; x++) {
+      const i = y * S + x; if (!hole[i]) continue;
+      for (let k = 0; k < 3; k++) d[i * 4 + k] = (d[i * 4 + k] * 2 + d[(i - 1) * 4 + k] + d[(i + 1) * 4 + k] + d[(i - S) * 4 + k] + d[(i + S) * 4 + k]) / 6;
+    }
+    for (let y = 1; y <= h; y++) for (let x = 1; x <= w; x++) { const i = y * S + x; if (!hole[i]) continue; const n = (grain(x0 + x, y0 + y) - .5) * 6; for (let k = 0; k < 3; k++) d[i * 4 + k] += n; }
+    ctx.putImageData(img, x0 - 1, y0 - 1); return;
+  }
+  const px = (x, y, k) => d[(y * S + x) * 4 + k], out = new Uint8ClampedArray(d);
   for (let y = 1; y <= h; y++) for (let x = 1; x <= w; x++) {
     const wl = 1 / x, wr = 1 / (w + 1 - x), wt = 1 / y, wb = 1 / (h + 1 - y), sum = wl + wr + wt + wb, i = (y * S + x) * 4;
-    for (let k = 0; k < 3; k++) {
-      out[i + k] = (px(0, y, k) * wl + px(w + 1, y, k) * wr + px(x, 0, k) * wt + px(x, h + 1, k) * wb) / sum;
-    }
+    for (let k = 0; k < 3; k++) out[i + k] = (px(0, y, k) * wl + px(w + 1, y, k) * wr + px(x, 0, k) * wt + px(x, h + 1, k) * wb) / sum;
   }
   img.data.set(out); ctx.putImageData(img, x0 - 1, y0 - 1);
-  // soften the patch so it blends with moving video
-  const b = Math.max(0, (amt ?? 50) / 100 * 8);
+  const b = Math.max(0, (c.amt ?? 50) / 100 * 8);
   if (b > .5) blurRegion(ctx, { x: x0, y: y0, w, h }, W, H, b);
 }
 function blurRegion(ctx, r, W, H, px) {
@@ -99,7 +136,7 @@ function applyFx(ctx, c, t, W, H) {
   ctx.save(); ctx.globalAlpha = 1;
   if (c.fx === 'blur') blurRegion(ctx, r, W, H, Math.max(1, (c.amt ?? 50) / 100 * 40 * H / 720));
   else if (c.fx === 'pixelate') pixelate(ctx, r, W, H, c.amt);
-  else if (c.fx === 'delogo') delogo(ctx, r, W, H, c.amt);
+  else if (c.fx === 'delogo') delogo(ctx, c, W, H);
   else if (c.fx === 'box') { ctx.globalAlpha = a * (c.amt ?? 100) / 100; ctx.fillStyle = c.color || '#000'; ctx.fillRect(r.x, r.y, r.w, r.h); }
   ctx.restore();
 }

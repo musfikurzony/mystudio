@@ -2,19 +2,23 @@
 import { st } from './state.js';
 
 export const ENH_PRESETS = {
-  natural: { n: 'প্রাকৃতিক', s: { gate: 20, hp: 70, mud: -1.5, pres: 1.5, air: 1, comp: 30, rev: 18, size: 1.6, pre: 20, echo: 0, etime: 300 } },
-  studio: { n: 'স্টুডিও', s: { gate: 35, hp: 80, mud: -2.5, pres: 2.5, air: 1.5, comp: 45, rev: 32, size: 2.2, pre: 30, echo: 0, etime: 300 } },
-  masjid: { n: 'মসজিদ', s: { gate: 35, hp: 80, mud: -2.5, pres: 2.5, air: 1.5, comp: 45, rev: 58, size: 3.6, pre: 40, echo: 0, etime: 320 } },
-  haram: { n: 'বড় গম্বুজ', s: { gate: 40, hp: 90, mud: -3, pres: 3, air: 2, comp: 55, rev: 72, size: 5, pre: 60, echo: 8, etime: 380 } },
-  system: { n: 'সাউন্ড সিস্টেম ইকো', s: { gate: 35, hp: 90, mud: -3, pres: 3, air: 1.5, comp: 55, rev: 40, size: 2.6, pre: 30, echo: 35, etime: 300 } },
+  natural: { n: 'প্রাকৃতিক', s: { gate: 20, hp: 70, body: 0, mud: -1.5, pres: 1.5, air: 1, comp: 30, drive: 0, rev: 18, size: 1.6, pre: 20, echo: 0, etime: 300 } },
+  studio: { n: 'স্টুডিও', s: { gate: 35, hp: 80, body: 0, mud: -2.5, pres: 2.5, air: 1.5, comp: 45, drive: 0, rev: 32, size: 2.2, pre: 30, echo: 0, etime: 300 } },
+  masjid: { n: 'মসজিদ', s: { gate: 35, hp: 80, body: 0, mud: -2.5, pres: 2.5, air: 1.5, comp: 45, drive: 0, rev: 58, size: 3.6, pre: 40, echo: 0, etime: 320 } },
+  bold: { n: 'ভরাট মাখরাজ (বোল্ড)', d: 'শক্ত, ভারী উচ্চারণ', s: { gate: 35, hp: 80, body: 3, mud: -2, pres: 4, air: 1.5, comp: 65, drive: 40, rev: 45, size: 3, pre: 40, echo: 0, etime: 320 } },
+  haram: { n: 'বড় গম্বুজ', s: { gate: 40, hp: 90, body: 0, mud: -3, pres: 3, air: 2, comp: 55, drive: 0, rev: 72, size: 5, pre: 60, echo: 8, etime: 380 } },
+  system: { n: 'সাউন্ড সিস্টেম ইকো', s: { gate: 35, hp: 90, body: 0, mud: -3, pres: 3, air: 1.5, comp: 55, drive: 0, rev: 40, size: 2.6, pre: 30, echo: 35, etime: 300 } },
+  podcast: { n: 'পডকাস্ট ক্লিয়ার', d: 'কথা ও ভয়েসওভার, প্রতিধ্বনি নেই', s: { gate: 50, hp: 100, body: 2, mud: -4, pres: 5, air: 3, comp: 75, drive: 25, rev: 0, size: 1.2, pre: 0, echo: 0, etime: 300 } },
 };
 export const ENH_CTL = [
   { k: 'gate', l: 'নয়েজ পরিষ্কার', min: 0, max: 100, step: 1, u: '%' },
   { k: 'hp', l: 'গুম গুম আওয়াজ কাটা', min: 40, max: 200, step: 5, u: ' Hz' },
+  { k: 'body', l: 'ভরাট ভাব (বডি)', min: 0, max: 8, step: .5, u: ' dB' },
   { k: 'mud', l: 'ঘোলাটে ভাব কমানো', min: -8, max: 0, step: .5, u: ' dB' },
   { k: 'pres', l: 'কণ্ঠের উজ্জ্বলতা', min: 0, max: 8, step: .5, u: ' dB' },
   { k: 'air', l: 'ঝলমলে ভাব', min: 0, max: 6, step: .5, u: ' dB' },
   { k: 'comp', l: 'সমান ভলিউম', min: 0, max: 100, step: 1, u: '%' },
+  { k: 'drive', l: 'শক্ত উচ্চারণ (বোল্ডনেস)', min: 0, max: 100, step: 1, u: '%' },
   { k: 'rev', l: 'প্রতিধ্বনি (Reverb)', min: 0, max: 100, step: 1, u: '%' },
   { k: 'size', l: 'হলের আকার', min: .8, max: 6, step: .1, u: ' সে' },
   { k: 'pre', l: 'প্রতিধ্বনির আগে বিরতি', min: 0, max: 120, step: 5, u: ' ms' },
@@ -68,7 +72,9 @@ export function buildEnh(c, S, info, gateOK) {
     const g = S.gate / 100, off = -20 - lufs, nf = ((info && info.noise) ?? -70) + off, vo = ((info && info.voice) ?? -20) + off;
     n.gate.parameters.get('thr').value = Math.min(nf + 4 + g * 6, vo - 26); n.gate.parameters.get('range').value = -(g * 18);
   }
-  n.mud = bq('peaking', 300, 1.2); n.mud.gain.value = S.mud;
+  n.body = bq('peaking', 170, .9); n.body.gain.value = S.body || 0;
+  last.connect(n.body); last = n.body;
+  n.mud = bq('peaking', 320, 1.2); n.mud.gain.value = S.mud;
   n.pres = bq('peaking', 3500, 1.4); n.pres.gain.value = S.pres;
   n.air = bq('highshelf', 9000); n.air.gain.value = S.air;
   last.connect(n.mud); n.mud.connect(n.pres); n.pres.connect(n.air);
@@ -76,7 +82,15 @@ export function buildEnh(c, S, info, gateOK) {
   n.comp = c.createDynamicsCompressor(); n.comp.attack.value = .012; n.comp.release.value = .2; n.comp.knee.value = 8;
   n.comp.threshold.value = -6 - cp * 28; n.comp.ratio.value = 1 + cp * 4;
   n.mk = c.createGain(); n.mk.gain.value = db2(cp * 9);
-  n.air.connect(n.comp); n.comp.connect(n.mk);
+  last = n.air;
+  if (S.drive > 0) { // parallel harmonic saturation: denser, firmer consonants
+    const d = S.drive / 100, k = 2 + d * 6, N = 2048, cv = new Float32Array(N);
+    for (let i = 0; i < N; i++) { const x = i / (N - 1) * 2 - 1; cv[i] = Math.tanh(k * x) / Math.tanh(k); }
+    n.sh = c.createWaveShaper(); n.sh.curve = cv; n.sh.oversample = '4x';
+    n.shIn = bq('highpass', 250, .7); n.shG = c.createGain(); n.shG.gain.value = d * .45;
+    n.sum = c.createGain(); last.connect(n.sum); last.connect(n.shIn); n.shIn.connect(n.sh); n.sh.connect(n.shG); n.shG.connect(n.sum); last = n.sum;
+  }
+  last.connect(n.comp); n.comp.connect(n.mk);
   n.out = c.createGain(); n.out.gain.value = db2(lufs + 20 - cp * 7); // back near the source's level
   n.mk.connect(n.out);
   if (S.rev > 0) {

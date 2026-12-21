@@ -6,7 +6,8 @@ import {
 import { importFile, restoreMedia, mediaDur, audioCtx } from './media.js';
 import { initTimeline, render as renderTL, setPlayhead, follow, zoom, fit, fmtTime } from './timeline.js';
 import * as pv from './preview.js';
-import { FONTS, FX_NAMES, visualRect, fxRect, textLayout, activeAt } from './render.js';
+import { FONTS, FX_NAMES, visualRect, fxRect, textLayout, activeAt, wmValid } from './render.js';
+import { learnWatermark } from './wmlearn.js';
 import { ENH_PRESETS, ENH_CTL } from './audio.js';
 import { exportVideo, exportAudio, exportStill, saveBlob, capabilities } from './export.js';
 
@@ -83,11 +84,11 @@ $('mediaList').addEventListener('click', async e => {
 // ---------- text, fx, sound presets ----------
 const TEXT_PRESETS = [
   { n: 'আরবি আয়াত', d: 'بِسْمِ ٱللَّهِ', ar: true, c: { text: 'بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ', font: 'Amiri', size: 58, weight: 700, color: '#ffffff', y: .32, shadow: true } },
-  { n: 'বাংলা অর্থ', d: 'আয়াতের অনুবাদ', c: { text: 'পরম করুণাময় অতি দয়ালু আল্লাহর নামে', font: 'Hind Siliguri', size: 34, weight: 600, color: '#ffffff', y: .47, shadow: true } },
+  { n: 'বাংলা অর্থ', d: 'আয়াতের অনুবাদ', c: { text: 'পরম করুণাময় অতি দয়ালু আল্লাহর নামে', font: 'Kalpurush', size: 34, weight: 600, color: '#ffffff', y: .47, shadow: true } },
   { n: 'আয়াত + অর্থ', d: 'দুটো একসাথে', both: true },
-  { n: 'শিরোনাম', d: 'সূরার নাম', c: { text: 'সূরা আল-মু\'মিনূন', font: 'Hind Siliguri', size: 60, weight: 700, color: '#f2c14e', y: .14, shadow: true } },
-  { n: 'নাম / চ্যানেল', d: 'নিচে ছোট লেখা', c: { text: 'তেলাওয়াত: আপনার নাম', font: 'Hind Siliguri', size: 26, weight: 600, color: '#ffffff', y: .9, bg: '#000000', bgA: .45 } },
-  { n: 'সাধারণ লেখা', d: 'যা খুশি লিখুন', c: { text: 'আপনার লেখা', font: 'Hind Siliguri', size: 44, weight: 700, color: '#ffffff', y: .5, strokeW: 2, stroke: '#000000' } },
+  { n: 'শিরোনাম', d: 'সূরার নাম', c: { text: 'সূরা আল-মু\'মিনূন', font: 'Kalpurush', size: 60, weight: 700, color: '#f2c14e', y: .14, shadow: true } },
+  { n: 'নাম / চ্যানেল', d: 'নিচে ছোট লেখা', c: { text: 'তেলাওয়াত: আপনার নাম', font: 'Kalpurush', size: 26, weight: 600, color: '#ffffff', y: .9, bg: '#000000', bgA: .45 } },
+  { n: 'সাধারণ লেখা', d: 'যা খুশি লিখুন', c: { text: 'আপনার লেখা', font: 'Kalpurush', size: 44, weight: 700, color: '#ffffff', y: .5, strokeW: 2, stroke: '#000000' } },
 ];
 $('textPresets').innerHTML = TEXT_PRESETS.map((p, i) => `<button class="preset" data-i="${i}"><b>${p.n}</b><small class="${p.ar ? 'ar' : ''}">${p.d}</small></button>`).join('');
 function placeOnFreeTrack(kind, clip) {
@@ -95,7 +96,7 @@ function placeOnFreeTrack(kind, clip) {
   if (!tr) { tr = mkTrack(kind); insertTrack(tr); }
   addClip(tr, clip); return tr;
 }
-const baseText = () => ({ id: uid(), start: st.t, dur: 5, x: .5, y: .5, size: 44, font: 'Hind Siliguri', weight: 700, color: '#ffffff', strokeW: 0, stroke: '#000000', shadow: false, bg: '', bgA: .5, lineH: 1.35, fadeIn: .4, fadeOut: .4 });
+const baseText = () => ({ id: uid(), start: st.t, dur: 5, x: .5, y: .5, size: 44, font: 'Kalpurush', weight: 700, color: '#ffffff', strokeW: 0, stroke: '#000000', shadow: false, bg: '', bgA: .5, lineH: 1.35, fadeIn: .4, fadeOut: .4 });
 $('textPresets').addEventListener('click', e => {
   const b = e.target.closest('.preset'); if (!b) return; const p = TEXT_PRESETS[+b.dataset.i];
   const list = p.both ? [TEXT_PRESETS[0].c, TEXT_PRESETS[1].c] : [p.c];
@@ -103,7 +104,7 @@ $('textPresets').addEventListener('click', e => {
   st.sel = last.id; commit('all'); pv.draw(); showInspectorOnMobile();
 });
 const FX_PRESETS = [
-  { fx: 'delogo', d: 'লোগো/লেখা মুছে আশপাশের রঙে ভরে দেয়', r: { x: .7, y: .85, w: .27, h: .11 }, amt: 50, whole: true },
+  { fx: 'delogo', d: 'লোগো/লেখা মুছে আশপাশের রঙে ভরে দেয়', r: { x: .7, y: .85, w: .27, h: .11 }, amt: 20, whole: true },
   { fx: 'blur', d: 'মুখ, নম্বর বা কোনো জিনিস ঝাপসা', r: { x: .38, y: .32, w: .24, h: .3 }, amt: 50 },
   { fx: 'pixelate', d: 'চৌকো চৌকো মোজাইক', r: { x: .38, y: .32, w: .24, h: .3 }, amt: 50 },
   { fx: 'box', d: 'রঙ দিয়ে পুরো ঢেকে দিন', r: { x: .7, y: .85, w: .27, h: .11 }, amt: 100, color: '#000000' },
@@ -114,9 +115,9 @@ $('fxPresets').addEventListener('click', e => {
   const whole = p.whole && contentDuration() > 0;
   const clip = { id: uid(), fx: p.fx, ...p.r, amt: p.amt, color: p.color || '#000000', start: whole ? 0 : st.t, dur: whole ? contentDuration() : 5, fadeIn: 0, fadeOut: 0 };
   placeOnFreeTrack('fx', clip); st.sel = clip.id; commit('all'); pv.draw(); showInspectorOnMobile();
-  if (p.fx === 'delogo') toast('প্রিভিউতে হলুদ বক্সটা টেনে ওয়াটারমার্কের উপর বসান।');
+  if (p.fx === 'delogo') toast('প্রিভিউতে হলুদ বক্সটা টেনে ওয়াটারমার্কের উপর বসান, তারপর ডানে "ওয়াটারমার্ক মেপে পরিষ্কার মুছুন" চাপুন।', 6000);
 });
-$('enhPresets').innerHTML = Object.entries(ENH_PRESETS).map(([k, p]) => `<button class="preset" data-k="${k}"><b>${p.n}</b><small>প্রতিধ্বনি ${p.s.rev}%${p.s.echo ? ', ইকো ' + p.s.echo + '%' : ''}</small></button>`).join('');
+$('enhPresets').innerHTML = Object.entries(ENH_PRESETS).map(([k, p]) => `<button class="preset" data-k="${k}"><b>${p.n}</b><small>${p.d || 'প্রতিধ্বনি ' + p.s.rev + '%' + (p.s.echo ? ', ইকো ' + p.s.echo + '%' : '')}</small></button>`).join('');
 function soundTargets() {
   const f = st.sel && findClip(st.sel);
   if (f && (f.track.kind === 'audio' || f.track.kind === 'video') && f.clip.media && st.media[f.clip.media]?.buffer) return [f.clip];
@@ -177,6 +178,16 @@ function bindForm(fields, prefix, after) {
 
 // ---------- inspector ----------
 let inspKey = '';
+let learnBusy = false;
+async function runLearn(c) {
+  if (learnBusy) return; learnBusy = true; renderInspector(true);
+  try {
+    const wm = await learnWatermark(c, v => toast(`ওয়াটারমার্ক মাপা হচ্ছে… ${Math.round(v * 100)}%`));
+    const f = findClip(c.id); if (f) { f.clip.wm = wm; f.clip.mode = undefined; }
+    commit('clips'); pv.refresh(); toast(`${wm.n}টি ফ্রেম দেখে ওয়াটারমার্ক মাপা হয়েছে। এখন ছবি ঝাপসা না করে মুছবে।`);
+  } catch (e) { toast(e.message === 'few' ? 'বক্সের নিচে যথেষ্ট ভিডিও পাওয়া যায়নি।' : e.message === 'none' ? 'বক্সে কোনো স্বচ্ছ ওয়াটারমার্ক খুঁজে পাওয়া যায়নি। শক্ত লোগো হলে সাধারণ পদ্ধতিই ভালো।' : 'মাপা গেল না। বক্সটা ওয়াটারমার্কের উপর ঠিকমতো বসান।'); }
+  learnBusy = false; renderInspector(true);
+}
 function renderInspector(force) {
   const f = st.sel && findClip(st.sel);
   const tr = !f && st.selTrack && st.p.tracks.find(t => t.id === st.selTrack);
@@ -193,7 +204,7 @@ function renderInspector(force) {
   if (kind === 'text') {
     title = 'টেক্সট';
     fields.push({ t: 'area', l: 'লেখা (একাধিক লাইন দিতে Enter)', ...P('text', '') },
-      { t: 'sel', l: 'ফন্ট', o: FONTS.map(x => [x.v, x.l]), ...P('font', 'Hind Siliguri') },
+      { t: 'sel', l: 'ফন্ট', o: FONTS.map(x => [x.v, x.l]), ...P('font', 'Kalpurush') },
       { t: 'pair', f: [{ t: 'range', l: 'আকার', min: 10, max: 160, step: 1, ...P('size', 44) }, { t: 'color', l: 'রঙ', ...P('color', '#ffffff') }] },
       { t: 'pair', f: [{ t: 'chk', l: 'মোটা', get: () => (c.weight || 700) >= 600, set: v => c.weight = v ? 700 : 400 }, { t: 'chk', l: 'ছায়া', ...P('shadow', false) }] },
       { t: 'pair', f: [{ t: 'range', l: 'আউটলাইন', min: 0, max: 8, step: .5, ...P('strokeW', 0) }, { t: 'color', l: 'আউটলাইনের রঙ', ...P('stroke', '#000000') }] },
@@ -207,6 +218,12 @@ function renderInspector(force) {
     fields.push({ t: 'sel', l: 'ধরন', o: Object.entries(FX_NAMES), ...P('fx', 'blur') },
       { t: 'range', l: c.fx === 'box' ? 'ঘনত্ব' : c.fx === 'delogo' ? 'মসৃণতা' : 'মাত্রা', min: 0, max: 100, step: 1, u: '%', ...P('amt', 50) });
     if (c.fx === 'box') fields.push({ t: 'color', l: 'রঙ', ...P('color', '#000000') });
+    if (c.fx === 'delogo') {
+      const ok = wmValid(c, st.p.w, st.p.h);
+      fields.push({ t: 'head', l: ok ? '✓ ওয়াটারমার্ক মাপা হয়েছে: ছবি ঝাপসা না করে মুছছে' : 'এখন সাধারণভাবে ঝাপসা করে ঢাকছে। বক্স বসিয়ে নিচের বোতাম চাপুন।' },
+        { t: 'btns', b: [[learnBusy ? 'মাপা হচ্ছে…' : ok ? 'আবার মাপুন' : 'ওয়াটারমার্ক মেপে পরিষ্কার মুছুন', () => runLearn(c)]] });
+      if (ok) fields.push({ t: 'sel', l: 'পদ্ধতি', o: [['', 'শুধু অক্ষরগুলো মুছুন (সবচেয়ে পরিষ্কার)'], ['classic', 'পুরো বক্স ঝাপসা করে ঢাকুন']], get: () => c.mode || '', set: v => c.mode = v || undefined });
+    }
     const pct = { min: 0, max: 1, step: .002, fmt: v => Math.round(v * 100), u: '%' };
     fields.push({ t: 'pair', f: [{ t: 'range', l: 'বাম থেকে', ...pct, ...P('x', 0) }, { t: 'range', l: 'উপর থেকে', ...pct, ...P('y', 0) }] },
       { t: 'pair', f: [{ t: 'range', l: 'চওড়া', ...pct, ...P('w', .2) }, { t: 'range', l: 'উচ্চতা', ...pct, ...P('h', .2) }] },
@@ -224,7 +241,7 @@ function renderInspector(force) {
       if (kind === 'video') fields.push({ t: 'btns', b: [['অডিও আলাদা ট্র্যাকে নিন', () => detachAudio(c)]] });
       fields.push({ t: 'head', l: 'সাউন্ড উন্নতি' },
         { t: 'sel', l: 'প্রিসেট', o: [['', 'বন্ধ'], ...Object.entries(ENH_PRESETS).map(([k, p]) => [k, p.n]), ['custom', 'নিজের মতো']], get: () => c.enh ? (c.enh.preset || 'custom') : '', set: v => { c.enh = v === '' ? null : v === 'custom' ? { ...(c.enh || ENH_PRESETS.masjid.s), preset: 'custom' } : { preset: v, ...ENH_PRESETS[v].s }; } });
-      if (c.enh) for (const k of ENH_CTL) fields.push({ t: 'range', l: k.l, min: k.min, max: k.max, step: k.step, u: k.u, get: () => c.enh[k.k], set: v => { c.enh[k.k] = v; c.enh.preset = 'custom'; } });
+      if (c.enh) for (const k of ENH_CTL) fields.push({ t: 'range', l: k.l, min: k.min, max: k.max, step: k.step, u: k.u, get: () => c.enh[k.k] ?? 0, set: v => { c.enh[k.k] = v; c.enh.preset = 'custom'; } });
     }
   }
   const timeF = [{ t: 'head', l: 'সময়' },
@@ -429,7 +446,7 @@ $('exGo').onclick = async () => {
   } finally { abort = null; $('exGo').disabled = false; $('exCancel').textContent = 'বন্ধ করুন'; }
 };
 async function fontsReady() {
-  const fams = new Set(); for (const tr of st.p.tracks) if (tr.kind === 'text') for (const c of tr.clips) fams.add(c.font || 'Hind Siliguri');
+  const fams = new Set(); for (const tr of st.p.tracks) if (tr.kind === 'text') for (const c of tr.clips) fams.add(c.font || 'Kalpurush');
   try { await Promise.all([...fams].map(f => document.fonts.load(`700 40px "${f}"`))); await document.fonts.ready; } catch (e) { }
 }
 
