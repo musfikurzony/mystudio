@@ -47,14 +47,14 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .danger{color:var(--bad)}
 
 #stageWrap{grid-area:stage;display:flex;flex-direction:column;min-height:0;background:#0e0c13}
-#stage{flex:1;min-height:0;position:relative;display:grid;place-items:center;padding:10px}
-#view,#overlay{max-width:100%;max-height:100%;grid-area:1/1;background:#000;box-shadow:0 0 0 1px var(--line)}
+#stage{flex:1;min-height:0;position:relative;display:grid;place-items:center;padding:10px;overflow:hidden}
+#view,#overlay{width:100%;height:auto;grid-area:1/1;background:#000;box-shadow:0 0 0 1px var(--line)}
 #overlay{background:transparent;box-shadow:none;touch-action:none;cursor:default}
 .empty{grid-area:1/1;text-align:center;color:var(--mute);pointer-events:none;display:flex;flex-direction:column;gap:4px}
 .empty b{color:var(--ink);font-size:17px}
-.transport{display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid var(--line);background:var(--panel)}
+.transport{flex:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;border-top:1px solid var(--line);background:var(--panel)}
 .ibtn{background:var(--panel2);font-size:18px}
-.ibtn.play{background:var(--acc);border-color:var(--acc);color:#0b1d1b;min-width:48px;min-height:44px}
+.ibtn.play{background:var(--acc);border-color:var(--acc);color:#0b1d1b;min-width:110px;min-height:44px;display:inline-flex;gap:6px;padding:0 14px;font-weight:600;font-size:16px}
 .ibtn.play svg{fill:currentColor}
 .time{font-variant-numeric:tabular-nums;color:var(--mute);margin-inline-end:auto;font-size:14px}
 .meter{width:90px;height:6px;border-radius:3px;background:#000;overflow:hidden}

@@ -6,7 +6,6 @@ import { scheduleClips, prepareCtx, enhTail, limiter } from './audio.js';
 
 const els = new Map(); // clip id -> video element
 let canvas, ctx, playing = false, t0 = 0, a0 = 0, sched = null, master = null, raf = 0, onTime = () => { }, analyser = null;
-export const isPlaying = () => playing;
 
 export function initPreview(cv, timeCb) {
   canvas = cv; ctx = cv.getContext('2d'); onTime = timeCb;
@@ -60,30 +59,42 @@ export function draw() { if (ctx) drawFrame(ctx, st.t, visual); }
 
 export const now = () => playing ? t0 + (audioCtx().currentTime - a0) : st.t;
 
+// state: 'stopped' | 'starting' | 'playing'. A generation number cancels a start that is
+// still waiting when pause/seek/edit happens, so two audio schedules can never run at once.
+let state = 'stopped', gen = 0;
+const live = new Set();
+function stopAllAudio() { for (const s of live) s.stop(); live.clear(); sched = null; }
+export const isPlaying = () => state !== 'stopped';
+
 export async function play() {
-  if (playing) return;
+  if (state !== 'stopped') return;
   const end = projectDuration(); if (end <= 0) return;
   if (st.t >= end - .02) st.t = 0;
+  state = 'starting'; const my = ++gen;
   const c = audioCtx(); await c.resume(); const ok = await prepareCtx(c);
+  if (my !== gen || state !== 'starting') return;          // cancelled while starting
   if (!master) { master = c.createGain(); const lim = limiter(c); analyser = c.createAnalyser(); analyser.fftSize = 1024; master.connect(lim); lim.connect(analyser); analyser.connect(c.destination); }
+  stopAllAudio();
   t0 = st.t; a0 = c.currentTime + .05;
-  sched = scheduleClips(c, master, t0, end + 30, a0, ok, { live: true });
-  playing = true; syncVideos(st.t, true); loop();
+  sched = scheduleClips(c, master, t0, end + 30, a0, ok, { live: true }); live.add(sched);
+  state = 'playing'; playing = true; syncVideos(st.t, true); loop();
 }
 export function pause() {
-  if (!playing) return;
-  st.t = Math.min(now(), projectDuration()); playing = false;
-  if (sched) { sched.stop(); sched = null; }
+  if (state === 'stopped') return;
+  gen++;
+  if (playing) st.t = Math.min(now(), projectDuration());
+  state = 'stopped'; playing = false;
+  stopAllAudio();
   syncVideos(st.t, false); cancelAnimationFrame(raf); draw(); onTime(st.t);
 }
-export function toggle() { playing ? pause() : play(); }
+export function toggle() { state === 'stopped' ? play() : pause(); }
 export function seek(t) {
-  const was = playing; if (was) pause();
+  const was = state !== 'stopped'; if (was) pause();
   st.t = Math.max(0, t); syncVideos(st.t, false); draw(); onTime(st.t);
   if (was) play();
 }
-// Called after edits while playing: reschedule the audio and resync
-export function refresh() { if (playing) { const t = now(); pause(); st.t = t; play(); } else { syncVideos(st.t, false); draw(); } }
+// Called after edits: reschedule the audio from the current moment so it follows the new cut
+export function refresh() { if (state !== 'stopped') { pause(); play(); } else { syncVideos(st.t, false); draw(); } }
 export function trackVolume(tr) { if (sched && sched.trackGains[tr.id]) sched.trackGains[tr.id].gain.setTargetAtTime(tr.muted ? 0 : tr.vol, audioCtx().currentTime, .02); }
 
 const lvl = new Float32Array(1024);

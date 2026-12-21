@@ -1,5 +1,5 @@
 // Offline cache for the app shell. Bump VERSION when files change.
-const VERSION = 'tilawat-v1';
+const VERSION = 'tilawat-v2';
 const SHELL = ['./', 'index.html', 'app.css', 'manifest.webmanifest',
   'js/main.js', 'js/state.js', 'js/idb.js', 'js/media.js', 'js/audio.js', 'js/render.js', 'js/preview.js', 'js/timeline.js', 'js/export.js', 'js/framesrc.js',
   'vendor/mp4box.all.min.js', 'vendor/mp4-muxer.js', 'vendor/lame.min.js', 'icons/icon-192.png', 'icons/icon-512.png'];

@@ -278,9 +278,19 @@ function duplicateSel() { const f = selTarget(); if (!f) return; const c = { ...
 $('bUndo').onclick = () => { undo(); pv.refresh(); }; $('bRedo').onclick = () => { redo(); pv.refresh(); };
 $('bSplit').onclick = splitSel; $('bDel').onclick = deleteSel; $('bCopy').onclick = copySel; $('bPaste').onclick = paste;
 $('bPlay').onclick = () => pv.toggle(); $('bStart').onclick = () => pv.seek(0);
+$('bBack').onclick = () => pv.seek(Math.max(0, pv.now() - 5)); $('bFwd').onclick = () => pv.seek(Math.min(projectDuration(), pv.now() + 5));
+$('bStop').onclick = () => { pv.pause(); pv.seek(0); };
+// keep the preview inside its box at any window size, so the controls stay visible
+const stageEl = $('stage');
+function fitStage() {
+  const r = stageEl.getBoundingClientRect(), k = Math.max(.01, Math.min((r.width - 20) / st.p.w, (r.height - 20) / st.p.h));
+  const w = Math.floor(st.p.w * k) + 'px', h = Math.floor(st.p.h * k) + 'px';
+  for (const c of [$('view'), $('overlay')]) { c.style.width = w; c.style.height = h; }
+}
+new ResizeObserver(fitStage).observe(stageEl);
 $('bZoomIn').onclick = () => zoom(1.4); $('bZoomOut').onclick = () => zoom(1 / 1.4); $('bFit').onclick = fit;
 const playIco = { play: '<path d="M7 4l13 8-13 8z"/>', pause: '<path d="M7 4h4v16H7zM14 4h4v16h-4z"/>' };
-setInterval(() => { const p = pv.isPlaying(); const ic = $('playIco'); if (ic.dataset.s !== String(p)) { ic.innerHTML = p ? playIco.pause : playIco.play; ic.dataset.s = String(p); } }, 100);
+setInterval(() => { const p = pv.isPlaying(); const ic = $('playIco'); if (ic.dataset.s !== String(p)) { ic.innerHTML = p ? playIco.pause : playIco.play; ic.dataset.s = String(p); $('playLbl').textContent = p ? 'বিরতি' : 'চালান'; $('bPlay').setAttribute('aria-label', p ? 'বিরতি' : 'চালান'); } }, 100);
 
 addEventListener('keydown', e => {
   if (e.target.closest('input,textarea,select,[contenteditable]') || $('exportDlg').open) return;
@@ -293,6 +303,9 @@ addEventListener('keydown', e => {
   else if (mod && k.toLowerCase() === 'd') { e.preventDefault(); duplicateSel(); }
   else if (k === 's' || k === 'S') splitSel();
   else if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); deleteSel(); }
+  else if (k === 'j' || k === 'J') $('bBack').click();
+  else if (k === 'l' || k === 'L') $('bFwd').click();
+  else if (k === 'k' || k === 'K') pv.toggle();
   else if (k === 'Home') pv.seek(0);
   else if (k === 'End') pv.seek(projectDuration());
   else if (k === 'ArrowLeft') pv.seek(st.t - (e.shiftKey ? 1 : 1 / st.p.fps));
@@ -429,7 +442,7 @@ onChange(what => {
   $('bSplit').disabled = $('bCopy').disabled = $('bDel').disabled = false;
   $('empty').hidden = projectDuration() > 0;
   $('pname').textContent = st.p.name;
-  pv.draw(); drawOverlay(); onTime(st.t);
+  fitStage(); pv.draw(); drawOverlay(); onTime(st.t);
 });
 
 // ---------- boot ----------
@@ -460,4 +473,4 @@ addEventListener('resize', () => drawOverlay());
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !/claude|anthropic/.test(location.hostname) && !(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) {
   navigator.serviceWorker.register('sw.js').catch(() => { });
 }
-window.__app = { st, importFiles, exportVideo, exportAudio, splitSel, commit, pv, findClip };
+window.__app = { st, importFiles, exportVideo, exportAudio, splitSel, deleteSel, commit, pv, findClip };
