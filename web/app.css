@@ -1,3 +1,4 @@
+@font-face{font-family:"Amiri Quran";src:url(vendor/amiri-quran.woff2) format('woff2');font-weight:400 700;font-display:swap}
 @font-face{font-family:Kalpurush;src:url(vendor/kalpurush.woff2) format('woff2');font-weight:400 700;font-display:swap}
 :root{color-scheme:dark;--bg:#15121c;--panel:#1e1a27;--panel2:#292334;--line:#3a3348;--ink:#f1ecf6;--mute:#b3a9c2;--acc:#2ec4b6;--acc2:#f2c14e;--bad:#ff6b6b;
   --cv:#3a6f8f;--ca:#3f8a5f;--ct:#8a5fb0;--cf:#b0705f;--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px)}
@@ -164,3 +165,10 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
 .trbtn:hover{border-color:var(--acc,#2fc7b5)}
 .clip .trb{position:absolute;left:-1px;top:50%;transform:translate(-50%,-50%);z-index:3;width:20px;height:20px;border-radius:50%;background:#e6c35a;color:#1a1405;font-size:12px;font-style:normal;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 3px #000;pointer-events:none}
 .clip.k-video{overflow:visible}
+
+.ayrow{display:flex;gap:10px;margin:8px 0}.ayrow label{flex:1;display:flex;align-items:center;gap:6px}.ayrow input{width:100%;min-width:0}
+.chk{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:14px}
+.sec.ayah select{margin-top:6px}
+
+#recBtn.on{background:#c0392b;color:#fff;animation:recp 1.2s infinite}@keyframes recp{50%{opacity:.7}}
+.sec .row{margin:6px 0}.sec .row label{display:flex;justify-content:space-between;font-size:13.5px}.sec .row input{width:100%}

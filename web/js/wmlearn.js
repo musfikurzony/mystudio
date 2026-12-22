@@ -26,7 +26,7 @@ export async function learnWatermark(fx, onProgress = () => { }) {
         if (!activeAt(c, t)) continue; const m = st.media[c.media]; if (!m) continue;
         if (m.kind === 'image') { vis.set(c.id, m.img); continue; }
         let s = srcs.get(c.media); if (!s) { s = await SeekSource.create(m.url); srcs.set(c.media, s); }
-        vis.set(c.id, await s.frameAt((c.in || 0) + (t - c.start)));
+        vis.set(c.id, await s.frameAt((c.in || 0) + (t - c.start) * (c.speed || 1)));
       }
       if (!vis.size) continue;
       drawFrame(ctx, t, cl => vis.get(cl.id) || null);

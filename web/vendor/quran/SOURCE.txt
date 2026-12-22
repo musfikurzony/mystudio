@@ -1,0 +1,3 @@
+Quran text (Uthmani) and Bengali translation from the quran-json package v3.1.2 by Risan Bagja Pradana,
+which takes the text from The Noble Qur'an Encyclopedia (quranenc.com). Licensed CC BY-SA 4.0 (see LICENSE-quran-json.txt).
+Converted here to one compact file per surah: [[arabic, bengali], ...].

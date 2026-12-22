@@ -85,7 +85,7 @@ function drawWave(cv) {
   const g = cv.getContext('2d'), W = cv.width, H = cv.height, { perSec, p } = rt.peaks;
   g.clearRect(0, 0, W, H); g.fillStyle = f.track.kind === 'audio' ? 'rgba(255,255,255,.55)' : 'rgba(255,255,255,.4)';
   for (let x = 0; x < W; x++) {
-    const t0 = (c.in || 0) + x / W * c.dur, t1 = (c.in || 0) + (x + 1) / W * c.dur;
+    const sp = c.speed || 1, t0 = (c.in || 0) + x / W * c.dur * sp, t1 = (c.in || 0) + (x + 1) / W * c.dur * sp;
     let m = 0; for (let i = Math.floor(t0 * perSec); i <= Math.ceil(t1 * perSec) && i < p.length; i++) m = Math.max(m, p[i] || 0);
     const h = Math.max(1, Math.min(1, m * 1.6) * H * (c.vol ?? 1)); g.fillRect(x, (H - h) / 2, 1, h);
   }
@@ -167,20 +167,33 @@ function onMove(e) {
     }
   } else if (drag.mode === 'trim-l') {
     let s = snap(drag.s0 + dx, drag.pts);
-    const minS = hasIn ? drag.s0 - drag.i0 : -Infinity;
+    const sp = c.speed || 1, minS = hasIn ? drag.s0 - drag.i0 / sp : -Infinity;
     s = Math.max(0, minS, Math.min(s, drag.s0 + drag.d0 - .1));
-    c.start = s; c.dur = drag.d0 - (s - drag.s0); if (hasIn) c.in = drag.i0 + (s - drag.s0);
+    c.start = s; c.dur = drag.d0 - (s - drag.s0); if (hasIn) c.in = drag.i0 + (s - drag.s0) * sp;
   } else {
     let end = snap(drag.s0 + drag.d0 + dx, drag.pts);
-    const maxEnd = hasIn ? drag.s0 + (max - drag.i0) : Infinity;
+    const maxEnd = hasIn ? drag.s0 + (max - drag.i0) / (c.speed || 1) : Infinity;
     end = Math.max(drag.s0 + .1, Math.min(end, maxEnd)); c.dur = end - drag.s0;
   }
   drag.el.style.left = (HEAD + c.start * st.pps) + 'px'; drag.el.style.width = Math.max(6, c.dur * st.pps) + 'px';
   cb.live && cb.live();
 }
+// automatic ayah subtitles: Arabic and Bengali move together, and the neighbouring ayah follows the edge
+function linkAuto(c, mode) {
+  const all = st.p.tracks.flatMap(t => t.clips).filter(x => x.auto && x.ak !== undefined), S = c.start, E = c.start + c.dur;
+  for (const x of all) {
+    if (x === c) continue;
+    if (x.ak === c.ak) { x.start = S; x.dur = c.dur; }
+    else if (x.ak === c.ak - 1 && mode !== 'trim-r') x.dur = Math.max(.3, S - x.start);
+    else if (x.ak === c.ak + 1 && mode !== 'trim-l') { const e = x.start + x.dur; x.start = E; x.dur = Math.max(.3, e - E); }
+  }
+}
 function onUp() {
   rowsEl.onpointermove = rowsEl.onpointerup = rowsEl.onpointercancel = null;
-  if (drag && drag.moved) { for (const tr of st.p.tracks) tr.clips.sort((a, b) => a.start - b.start); commit('clips'); }
+  if (drag && drag.moved) {
+    const f = findClip(drag.id); if (f && f.clip.auto && f.clip.ak !== undefined) linkAuto(f.clip, drag.mode);
+    for (const tr of st.p.tracks) tr.clips.sort((a, b) => a.start - b.start); commit('clips');
+  }
   drag = null;
 }
 export { fmt as fmtTime, HEAD };

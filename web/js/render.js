@@ -4,6 +4,7 @@ import { trPairs, srcTime } from './trans.js';
 import { st } from './state.js';
 
 export const FONTS = [
+  { v: 'Amiri Quran', l: 'Amiri Quran (কুরআনের লেখা)' },
   { v: 'Amiri', l: 'Amiri (আরবি)' },
   { v: 'Noto Naskh Arabic', l: 'Noto Naskh (আরবি)' },
   { v: 'Scheherazade New', l: 'Scheherazade (আরবি)' },
@@ -26,7 +27,7 @@ export const activeAt = (c, t) => t >= c.start && t < c.start + c.dur;
 // Where a visual clip lands on the canvas (also used for on-canvas handles)
 export function visualRect(c, W, H) {
   const m = st.p.media[c.media]; if (!m) return null;
-  const sw = m.w || W, sh = m.h || H;
+  const k = c.crop || {}, sw = (m.w || W) * (1 - (k.l || 0) - (k.r || 0)), sh = (m.h || H) * (1 - (k.t || 0) - (k.b || 0));
   const base = c.fit === 'cover' ? Math.max(W / sw, H / sh) : c.fit === 'stretch' ? null : Math.min(W / sw, H / sh);
   const sc = c.scale ?? 1;
   const w = (base ? sw * base : W) * sc, h = (base ? sh * base : H) * sc;
@@ -181,6 +182,28 @@ function applyFx(ctx, c, t, W, H) {
   ctx.restore();
 }
 
+// colour looks: named presets plus fine sliders (brightness, contrast, saturation, warmth)
+export const LOOKS = {
+  none: { l: 'কোনোটা নয়', f: '' },
+  vivid: { l: 'উজ্জ্বল রঙিন', f: 'saturate(1.35) contrast(1.08)' },
+  warm: { l: 'উষ্ণ (সোনালি)', f: 'sepia(.25) saturate(1.2) brightness(1.03)' },
+  cool: { l: 'শীতল (নীলাভ)', f: 'hue-rotate(-12deg) saturate(.95) brightness(1.02)' },
+  cinema: { l: 'সিনেমাটিক', f: 'contrast(1.18) saturate(.85) brightness(.95)' },
+  fade: { l: 'নরম ফিকে', f: 'contrast(.85) brightness(1.08) saturate(.8)' },
+  night: { l: 'রাতের আবহ', f: 'brightness(.8) contrast(1.15) saturate(.7) hue-rotate(-8deg)' },
+  bw: { l: 'সাদাকালো', f: 'grayscale(1) contrast(1.1)' },
+  vintage: { l: 'পুরনো দিনের', f: 'sepia(.55) contrast(.95) brightness(1.02) saturate(.9)' },
+};
+export function lookFilter(c) {
+  const a = [];
+  if (c.look && LOOKS[c.look]) a.push(LOOKS[c.look].f);
+  if (c.bri) a.push(`brightness(${1 + c.bri / 100})`);
+  if (c.con) a.push(`contrast(${1 + c.con / 100})`);
+  if (c.sat) a.push(`saturate(${1 + c.sat / 100})`);
+  if (c.warm > 0) a.push(`sepia(${c.warm / 200}) saturate(${1 + c.warm / 250})`);
+  if (c.warm < 0) a.push(`hue-rotate(${c.warm / 6}deg)`);
+  return a.filter(Boolean).join(' ');
+}
 function drawVid(ctx, c, t, gv, W, H, o = {}) {
   const src = gv(c, srcTime(c, t)); if (!src) return;
   const r = visualRect(c, W, H); if (!r) return;
@@ -190,9 +213,15 @@ function drawVid(ctx, c, t, gv, W, H, o = {}) {
   if (o.circle !== undefined) { ctx.beginPath(); ctx.arc(W / 2, H / 2, Math.max(.1, o.circle), 0, Math.PI * 2); ctx.clip(); }
   if (o.dx || o.dy) ctx.translate(o.dx || 0, o.dy || 0);
   if (o.scale || o.rot) { ctx.translate(W / 2, H / 2); if (o.rot) ctx.rotate(o.rot); if (o.scale) ctx.scale(o.scale, o.scale); ctx.translate(-W / 2, -H / 2); }
-  if (o.filter) ctx.filter = o.filter;
+  const lf = lookFilter(c); if (o.filter || lf) ctx.filter = [lf, o.filter].filter(Boolean).join(' ');
   ctx.globalAlpha = (c.opacity ?? 1) * fadeAlpha(c, tt) * (o.alpha ?? 1);
-  try { ctx.drawImage(src, r.x, r.y, r.w, r.h); } catch (e) { }
+  try {
+    const k = c.crop;
+    if (k && (k.l || k.t || k.r || k.b)) {
+      const iw = src.videoWidth || src.displayWidth || src.naturalWidth || src.width, ih = src.videoHeight || src.displayHeight || src.naturalHeight || src.height;
+      ctx.drawImage(src, iw * (k.l || 0), ih * (k.t || 0), iw * (1 - (k.l || 0) - (k.r || 0)), ih * (1 - (k.t || 0) - (k.b || 0)), r.x, r.y, r.w, r.h);
+    } else ctx.drawImage(src, r.x, r.y, r.w, r.h);
+  } catch (e) { }
   ctx.restore();
 }
 function drawTransition(ctx, p, t, gv, W, H) {

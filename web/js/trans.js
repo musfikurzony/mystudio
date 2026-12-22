@@ -36,7 +36,7 @@ export function clipWindow(tr, c) {
 }
 export function srcTime(c, t) {
   const m = st.p.media[c.media], md = m && m.duration ? m.duration - .04 : Infinity;
-  return Math.max(0, Math.min(md, (c.in || 0) + (t - c.start)));
+  return Math.max(0, Math.min(md, (c.in || 0) + (t - c.start) * (c.speed || 1)));
 }
 // short audio fades at cuts that have a transition (no extra audio is played)
 export function audioTrFades(tr) {

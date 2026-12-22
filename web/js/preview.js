@@ -45,7 +45,8 @@ function syncVideos(t, go) {
       const v = elFor(c); live.add(c.id);
       const want = srcTime(c, t);
       if (!on) { if (!v.paused) v.pause(); const w0 = srcTime(c, ws); if (Math.abs(v.currentTime - w0) > .05) v.currentTime = w0; continue; }
-      const held = want !== (c.in || 0) + (t - c.start); // before the source starts / after it ends: hold the frame
+      const sp = c.speed || 1; if (v.playbackRate !== sp) v.playbackRate = sp;
+      const held = Math.abs(want - ((c.in || 0) + (t - c.start) * sp)) > 1e-6; // before the source starts / after it ends: hold the frame
       if (go && !held) {
         if (v.paused) { v.currentTime = want; v.play().catch(() => { }); }
         else if (Math.abs(v.currentTime - want) > .25) v.currentTime = want;

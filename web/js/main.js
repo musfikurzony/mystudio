@@ -6,11 +6,12 @@ import {
 import { importFile, restoreMedia, mediaDur, audioCtx, decodeAudio } from './media.js';
 import { initTimeline, render as renderTL, setPlayhead, follow, zoom, fit, fmtTime } from './timeline.js';
 import * as pv from './preview.js';
-import { FONTS, FX_NAMES, visualRect, fxRect, textLayout, activeAt, wmValid } from './render.js';
+import { FONTS, FX_NAMES, LOOKS, visualRect, fxRect, textLayout, activeAt, wmValid } from './render.js';
 import { learnWatermark } from './wmlearn.js';
 import { ltas, matchGains, drawCurve, describe } from './refmatch.js';
 import { ENH_PRESETS, ENH_CTL } from './audio.js';
 import { ensureAi } from './denoise.js';
+import { loadIndex, loadSurah, envelope, speechSegments, align, wrap, letters, arDigits, bnDigits, TAAWWUDH, TAAWWUDH_BN } from './ayah.js';
 import { TRANS, TRANS_ICON, prevTouching } from './trans.js';
 import { exportVideo, exportAudio, exportStill, saveBlob, capabilities } from './export.js';
 
@@ -203,6 +204,144 @@ $('refPlay').onclick = () => {
   refSrc.onended = () => { refSrc = null; refPanel(); }; refSrc.start(); refPanel();
 };
 
+// ---------- auto ayah subtitles ----------
+let ayIdx = null;
+loadIndex().then(ix => {
+  ayIdx = ix;
+  $('aySura').innerHTML = ix.map((x, i) => `<option value="${i + 1}">${bnDigits(i + 1)}. ${x.n} (${x.bn}) · ${bnDigits(x.v)} আয়াত</option>`).join('');
+  $('aySura').value = '114'; $('aySura').onchange();
+}).catch(() => { $('ayInfo').textContent = 'সূরার তালিকা লোড হয়নি।'; });
+$('aySura').onchange = () => {
+  const n = +$('aySura').value, v = ayIdx ? ayIdx[n - 1].v : 1;
+  $('ayFrom').max = $('ayTo').max = v; $('ayFrom').value = 1; $('ayTo').value = v;
+  $('ayBas').checked = n !== 9 && n !== 1; $('ayBas').disabled = n === 1;
+};
+$('ayFrom').onchange = () => { $('ayBas').checked = +$('ayFrom').value === 1 && +$('aySura').value !== 9 && +$('aySura').value !== 1; };
+const ayCtx = document.createElement('canvas').getContext('2d');
+function ayLines(text, font, size, maxLines, minSize) {
+  const W = st.p.w, H = st.p.h, maxW = W * .9;
+  for (let sz = size; ; sz -= 2) {
+    ayCtx.font = `700 ${sz * H / 720}px "${font}", "Noto Naskh Arabic", "Kalpurush", sans-serif`;
+    const lines = wrap(ayCtx, text, maxW);
+    if (lines.length <= maxLines || sz <= minSize) return { text: lines.join('\n'), size: sz, n: lines.length };
+  }
+}
+export async function autoAyat({ sura, from, to, taw, bas, bn }) {
+  const verses = await loadSurah(sura); to = Math.min(to, verses.length); from = Math.max(1, Math.min(from, to));
+  const items = [];
+  if (taw) items.push({ ar: TAAWWUDH, bn: TAAWWUDH_BN });
+  if (bas && sura !== 1 && sura !== 9) { const b = (await loadSurah(1))[0]; items.push({ ar: b[0], bn: b[1] }); }
+  for (let k = from; k <= to; k++) items.push({ ar: verses[k - 1][0] + ' ﴿' + arDigits(k) + '﴾', bn: verses[k - 1][1] + ' (' + bnDigits(k) + ')', w0: verses[k - 1][0] });
+  for (const it of items) it.w = letters(it.w0 || it.ar);
+  const segs = speechSegments(envelope());
+  if (!segs.length) throw new Error('nosound');
+  const tm = align(items, segs); if (!tm) throw new Error('align');
+  // remove earlier automatic subtitles
+  for (const tr of st.p.tracks) tr.clips = tr.clips.filter(c => !c.auto);
+  st.p.tracks = st.p.tracks.filter(tr => !(tr.auto && !tr.clips.length));
+  const mk = (name, auto) => { let tr = st.p.tracks.find(t => t.auto === auto); if (!tr) { tr = mkTrack('text', name); tr.auto = auto; insertTrack(tr); } return tr; };
+  const tAr = mk('আয়াত (আরবি)', 'ar'), tBn = bn ? mk('অর্থ (বাংলা)', 'bn') : null;
+  tAr.name = 'আয়াত (আরবি)'; if (tBn) tBn.name = 'অর্থ (বাংলা)';
+  await document.fonts.load('56px "Amiri Quran"').catch(() => { });
+  const H = st.p.h;
+  items.forEach((it, i) => {
+    const s = Math.max(0, tm[i].s - .15), next = i + 1 < items.length ? tm[i + 1].s - .15 : tm[i].e + 1.2;
+    const e = next - tm[i].e > 6 ? tm[i].e + 1.5 : next, dur = Math.max(.5, e - s);
+    const A = ayLines(it.ar, 'Amiri Quran', 56, 3, 34), B = bn ? ayLines(it.bn, 'Kalpurush', 34, 3, 24) : null;
+    const hA = A.n * A.size * 1.5 / 720, hB = B ? B.n * B.size * 1.35 / 720 : 0, gap = .04;
+    const top = Math.max(.06, .42 - (hA + gap + hB) / 2);
+    const base = { start: s, dur, x: .5, weight: 700, color: '#ffffff', strokeW: 0, stroke: '#000000', shadow: true, bg: '', bgA: .5, fadeIn: .3, fadeOut: .3, auto: true };
+    addClip(tAr, { ...base, ak: i, id: uid(), text: A.text, font: 'Amiri Quran', size: A.size, weight: 400, lineH: 1.6, y: top + hA / 2 });
+    if (B) addClip(tBn, { ...base, ak: i, id: uid(), text: B.text, font: 'Kalpurush', size: B.size, lineH: 1.35, y: top + hA + gap + hB / 2 });
+  });
+  commit('all'); pv.draw();
+  return { n: items.length, segs: segs.length, times: tm };
+}
+$('ayGo').onclick = async () => {
+  const opt = { sura: +$('aySura').value, from: +$('ayFrom').value, to: +$('ayTo').value, taw: $('ayTaw').checked, bas: $('ayBas').checked, bn: $('ayBn').checked };
+  $('ayGo').disabled = true; $('ayInfo').textContent = 'শুনে মেলানো হচ্ছে…';
+  try {
+    const r = await autoAyat(opt);
+    $('ayInfo').textContent = `${bnDigits(r.n)}টি অংশ বসানো হয়েছে (তেলাওয়াতে ${bnDigits(r.segs)}টি বিরতি-অংশ পাওয়া গেছে)। চালিয়ে দেখুন; কোনোটা আগে-পরে হলে টাইমলাইনে ক্লিপের কিনারা টেনে ঠিক করুন।`;
+    toast('আয়াত বসানো হয়েছে');
+  } catch (e) {
+    console.error(e);
+    $('ayInfo').textContent = e.message === 'nosound' ? 'টাইমলাইনে তেলাওয়াতের অডিও পাওয়া যায়নি। আগে অডিও বা ভিডিও যোগ করুন।' : 'মেলানো গেল না। আয়াতের সংখ্যা ঠিক আছে কিনা দেখুন।';
+  } finally { $('ayGo').disabled = false; }
+};
+
+// ---------- voice recording ----------
+let rec = null;
+$('recBtn').onclick = async () => {
+  if (rec) { rec.mr.stop(); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+  catch (e) { $('recInfo').textContent = 'মাইক চালু করা গেল না। ব্রাউজারে মাইকের অনুমতি দিন। (Claude-এর ভেতরে খোলা অ্যাপে মাইক বন্ধ থাকে; mystudio-be6.pages.dev থেকে খুলুন।)'; return; }
+  const type = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg'].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t)) || '';
+  const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined), chunks = [], at = st.t, t0 = performance.now();
+  rec = { mr }; mr.ondataavailable = e => e.data.size && chunks.push(e.data);
+  const tick = setInterval(() => { $('recInfo').textContent = 'রেকর্ড হচ্ছে… ' + fmtTime((performance.now() - t0) / 1000); }, 250);
+  mr.onstop = async () => {
+    clearInterval(tick); stream.getTracks().forEach(t => t.stop()); rec = null;
+    $('recBtn').classList.remove('on'); $('recBtn').textContent = '● রেকর্ড শুরু';
+    if ($('recPlay').checked && pv.isPlaying()) pv.pause();
+    const n = Object.values(st.p.media).filter(m => /^ভয়েস/.test(m.name)).length + 1;
+    const ext = (mr.mimeType || type).includes('mp4') ? 'm4a' : (mr.mimeType || type).includes('ogg') ? 'ogg' : 'webm';
+    const file = new File(chunks, `ভয়েস ${bnum(n)}.${ext}`, { type: mr.mimeType || type });
+    $('recInfo').textContent = 'যোগ করা হচ্ছে…';
+    try {
+      const meta = await importFile(file);
+      const tr = mkTrack('audio'); insertTrack(tr); tr.name = 'ভয়েস ' + bnum(n);
+      const clip = { id: uid(), media: meta.id, start: at, dur: mediaDur(meta), in: 0, vol: 1, fadeIn: 0, fadeOut: 0 };
+      addClip(tr, clip); st.sel = clip.id; commit('all'); pv.refresh();
+      $('recInfo').textContent = `রেকর্ড যোগ হয়েছে (${fmtTime(clip.dur)})। সাউন্ড ট্যাব থেকে প্রিসেট দিন, যেমন "পডকাস্ট ক্লিয়ার" বা "মসজিদ"।`;
+    } catch (e) { console.warn(e); $('recInfo').textContent = 'রেকর্ড পড়া গেল না।'; }
+  };
+  mr.start(500); $('recBtn').classList.add('on'); $('recBtn').textContent = '■ রেকর্ড থামান';
+  if ($('recPlay').checked && !pv.isPlaying()) pv.play();
+};
+
+// ---------- shorten long pauses ----------
+const silLbl = () => { $('silMinV').textContent = bnum(+$('silMin').value / 10) + ' সেকেন্ড'; $('silKeepV').textContent = bnum(+$('silKeep').value / 10) + ' সেকেন্ড'; };
+$('silMin').oninput = $('silKeep').oninput = silLbl; silLbl();
+export function trimPauses(c, tr, minGap, keep) {
+  const segs = speechSegments(envelope(c.start, c.start + c.dur, c));
+  if (segs.length < 2) return 0;
+  const sp = c.speed || 1, cuts = [];
+  for (let i = 0; i + 1 < segs.length; i++) {
+    const a = segs[i].e, b = segs[i + 1].s;
+    if (b - a > minGap) cuts.push([a + keep / 2, b - keep / 2]);
+  }
+  if (!cuts.length) return 0;
+  const pieces = []; let from = c.start;
+  for (const [a, b] of cuts) { pieces.push([from, a]); from = b; }
+  pieces.push([from, c.start + c.dur]);
+  const end0 = c.start + c.dur, i0 = tr.clips.indexOf(c); tr.clips.splice(i0, 1);
+  let pos = c.start;
+  pieces.forEach(([a, b], k) => {
+    const n = { ...c, id: k ? uid() : c.id, start: pos, dur: b - a, in: (c.in || 0) + (a - c.start) * sp };
+    if (k) delete n.tr; if (k) n.fadeIn = 0; if (k < pieces.length - 1) n.fadeOut = 0;
+    tr.clips.push(n); pos += b - a;
+  });
+  const removed = end0 - pos;
+  for (const x of tr.clips) if (x.start >= end0 - 1e-6) x.start -= removed;
+  tr.clips.sort((x, y) => x.start - y.start);
+  return removed;
+}
+$('silGo').onclick = () => {
+  let f = st.sel && findClip(st.sel);
+  if (!f || f.clip.in === undefined || (f.track.kind !== 'audio' && f.track.kind !== 'video')) {
+    const tr = st.p.tracks.find(t => (t.kind === 'audio' || t.kind === 'video') && t.clips.some(c => c.in !== undefined));
+    if (tr) f = { track: tr, clip: tr.clips.find(c => c.in !== undefined) };
+  }
+  if (!f) { $('silInfo').textContent = 'আগে একটা অডিও বা ভিডিও ক্লিপ যোগ করুন।'; return; }
+  const r = trimPauses(f.clip, f.track, +$('silMin').value / 10, +$('silKeep').value / 10);
+  if (!r) { $('silInfo').textContent = 'এর চেয়ে লম্বা কোনো বিরতি পাওয়া যায়নি।'; return; }
+  commit('all'); pv.refresh();
+  const auto = st.p.tracks.some(t => t.clips.some(c => c.auto));
+  $('silInfo').textContent = `মোট ${bnum(Math.round(r * 10) / 10)} সেকেন্ড বিরতি বাদ গেছে।` + (auto ? ' আয়াতের লেখা আগে বসানো থাকলে "শুনে সময় মিলিয়ে বসান" আবার চাপুন।' : '') + ' পছন্দ না হলে "আগের মতো" চাপুন।';
+};
+
 // ---------- transitions ----------
 $('trPresets').innerHTML = Object.entries(TRANS).map(([k, n]) => `<button class="trbtn" data-k="${k}"><i>${TRANS_ICON[k]}</i>${n}</button>`).join('');
 $('trDur').oninput = () => { $('trDurV').textContent = bnum((+$('trDur').value).toFixed(1)) + ' সে'; };
@@ -352,6 +491,20 @@ function renderInspector(force) {
         { t: 'pair', f: [{ t: 'range', l: 'আকার', min: .1, max: 4, step: .01, ...P('scale', 1), fmt: v => Math.round(v * 100), u: '%' }, { t: 'range', l: 'স্বচ্ছতা', min: 0, max: 1, step: .01, ...P('opacity', 1), fmt: v => Math.round(v * 100), u: '%' }] },
         { t: 'pair', f: [{ t: 'range', l: 'বাম-ডান', min: -1, max: 1, step: .005, ...P('x', 0), fmt: v => Math.round(v * 100), u: '%' }, { t: 'range', l: 'উপর-নিচ', min: -1, max: 1, step: .005, ...P('y', 0), fmt: v => Math.round(v * 100), u: '%' }] });
     }
+    if (kind === 'video') {
+      fields.push({ t: 'head', l: 'রঙ ও লুক' },
+        { t: 'sel', l: 'লুক', o: Object.entries(LOOKS).map(([k, v]) => [k, v.l]), get: () => c.look || 'none', set: v => { if (v === 'none') delete c.look; else c.look = v; } },
+        { t: 'pair', f: [{ t: 'range', l: 'উজ্জ্বলতা', min: -50, max: 50, step: 1, u: '', get: () => c.bri || 0, set: v => c.bri = v }, { t: 'range', l: 'কনট্রাস্ট', min: -50, max: 50, step: 1, u: '', get: () => c.con || 0, set: v => c.con = v }] },
+        { t: 'pair', f: [{ t: 'range', l: 'রঙের গাঢ়তা', min: -100, max: 100, step: 1, u: '', get: () => c.sat || 0, set: v => c.sat = v }, { t: 'range', l: 'উষ্ণতা', min: -100, max: 100, step: 1, u: '', get: () => c.warm || 0, set: v => c.warm = v }] },
+        { t: 'btns', b: [['রঙ আগের মতো করুন', () => { for (const k of ['look', 'bri', 'con', 'sat', 'warm']) delete c[k]; commit('clips'); renderInspector(true); pv.draw(); }]] });
+      const K = side => ({ t: 'range', l: 'ক্রপ: ' + { l: 'বাম', r: 'ডান', t: 'উপর', b: 'নিচ' }[side], min: 0, max: 45, step: 1, u: '%', get: () => Math.round(((c.crop || {})[side] || 0) * 100), set: v => { c.crop = { ...(c.crop || {}), [side]: v / 100 }; if (!c.crop.l && !c.crop.r && !c.crop.t && !c.crop.b) delete c.crop; } });
+      fields.push({ t: 'head', l: 'ক্রপ (ছবির কিনারা কাটুন)' }, { t: 'pair', f: [K('l'), K('r')] }, { t: 'pair', f: [K('t'), K('b')] },
+        { t: 'btns', b: [['ক্রপ মুছুন', () => { delete c.crop; commit('clips'); renderInspector(true); pv.draw(); }], ['৯:১৬ শর্টস/রিলস বানান', () => makeVertical()]] });
+    }
+    if (c.in !== undefined) {
+      const SPEEDS = [.25, .5, .75, 1, 1.25, 1.5, 2, 3, 4];
+      fields.push({ t: 'sel', l: 'গতি (স্পিড)', o: SPEEDS.map(v => [String(v), bnum(v) + '×' + (v === 1 ? ' (স্বাভাবিক)' : v < 1 ? ' ধীর' : ' দ্রুত')]), get: () => String(c.speed || 1), set: v => setSpeed(c, +v) });
+    }
     if (kind === 'video' && prevTouching(f.track, c)) {
       fields.push({ t: 'head', l: 'ট্রানজিশন (আগের ক্লিপ থেকে)' },
         { t: 'sel', l: 'ধরন', o: [['', 'নেই (সোজা কাট)'], ...Object.entries(TRANS)], get: () => c.tr?.type || '', set: v => { if (!v) delete c.tr; else c.tr = { type: v, d: c.tr?.d || .8 }; } });
@@ -367,13 +520,13 @@ function renderInspector(force) {
     }
   }
   const timeF = [{ t: 'head', l: 'সময়' },
-  { t: 'pair', f: [{ t: 'num', l: 'শুরু (সেকেন্ড)', min: 0, step: .1, ...P('start', 0) }, { t: 'num', l: 'দৈর্ঘ্য (সেকেন্ড)', min: .1, step: .1, get: () => c.dur, set: v => { const mx = c.in !== undefined ? (st.p.media[c.media]?.duration ?? Infinity) - c.in : Infinity; c.dur = Math.max(.1, Math.min(v, mx)); } }] },
+  { t: 'pair', f: [{ t: 'num', l: 'শুরু (সেকেন্ড)', min: 0, step: .1, ...P('start', 0) }, { t: 'num', l: 'দৈর্ঘ্য (সেকেন্ড)', min: .1, step: .1, get: () => c.dur, set: v => { const mx = c.in !== undefined ? ((st.p.media[c.media]?.duration ?? Infinity) - c.in) / (c.speed || 1) : Infinity; c.dur = Math.max(.1, Math.min(v, mx)); } }] },
   { t: 'pair', f: [{ t: 'num', l: 'ধীরে আসা (সে)', min: 0, step: .1, ...P('fadeIn', 0) }, { t: 'num', l: 'ধীরে যাওয়া (সে)', min: 0, step: .1, ...P('fadeOut', 0) }] },
   { t: 'btns', b: [['প্লেহেডে কাটুন', splitSel], ['ডুপ্লিকেট', duplicateSel], ['মুছুন', deleteSel]] }];
   const all = [...fields, ...timeF];
   body.innerHTML = `<h2>${title}</h2><p class="hint">${KIND_NAMES[kind]} লেয়ার · ${esc(f.track.name)}</p><div class="form">${formHTML(all, 'f')}</div>`;
   bindForm(all, 'f', (final, fld) => {
-    const structural = fld && (fld.l === 'প্রিসেট' || fld.l === 'ধরন' || fld.l === 'পেছনে বক্স');
+    const structural = fld && (fld.l === 'প্রিসেট' || fld.l === 'ধরন' || fld.l === 'গতি (স্পিড)' || /^ক্রপ/.test(fld.l) || fld.l === 'পেছনে বক্স');
     if (final) { commit('clips'); if (kind === 'audio' || kind === 'video') pv.refresh(); if (structural) renderInspector(true); }
     else live();
     if (fld && /শুরু|দৈর্ঘ্য|ধীরে|লেখা/.test(fld.l)) renderTL();
@@ -390,10 +543,21 @@ function trackInspector(tr, body) {
   bindForm(fields, 'tk', final => { if (final) commit('tracks'); pv.trackVolume(tr); });
 }
 function moveTrack(tr, d) { const a = st.p.tracks, i = a.indexOf(tr), j = i + d; if (j < 0 || j >= a.length) return; a.splice(i, 1); a.splice(j, 0, tr); commit('all'); pv.draw(); }
+// turn the project into a vertical 9:16 video: every picture fills the frame (sides are cut)
+function makeVertical() {
+  st.p.w = 1080; st.p.h = 1920; for (const tr of st.p.tracks) if (tr.kind === 'video') for (const c of tr.clips) c.fit = 'cover';
+  pv.resize(); commit('all'); renderInspector(true); toast('ভিডিও এখন ৯:১৬ (১০৮০×১৯২০)। ছবি সরাতে ডানদিকে "বাম-ডান" স্লাইডার ব্যবহার করুন।', 6000);
+}
+// change a clip's speed keeping the same stretch of source (timeline length scales)
+function setSpeed(c, v) {
+  const old = c.speed || 1; if (v === old) return;
+  c.dur = Math.max(.1, c.dur * old / v); if (v === 1) delete c.speed; else c.speed = v;
+  renderTL(); toast(v === 1 ? 'স্বাভাবিক গতি' : `গতি ${bnum(v)}×। ${v !== 1 ? 'শব্দের সুরও সেই অনুযায়ী উঁচু-নিচু হবে; তেলাওয়াতের অডিওতে গতি না বদলানোই ভালো।' : ''}`, 6000);
+}
 function detachAudio(c) {
   let tr = st.p.tracks.find(t => t.kind === 'audio' && !t.locked && !t.clips.some(x => x.start < c.start + c.dur && c.start < x.start + x.dur));
   if (!tr) { tr = mkTrack('audio'); insertTrack(tr); }
-  addClip(tr, { id: uid(), media: c.media, start: c.start, dur: c.dur, in: c.in || 0, vol: c.vol ?? 1, fadeIn: 0, fadeOut: 0, enh: c.enh ? { ...c.enh } : null });
+  addClip(tr, { id: uid(), media: c.media, start: c.start, dur: c.dur, in: c.in || 0, speed: c.speed || 1, vol: c.vol ?? 1, fadeIn: 0, fadeOut: 0, enh: c.enh ? { ...c.enh } : null });
   c.vol = 0; c.enh = null; commit('all'); pv.refresh(); toast('অডিও আলাদা ট্র্যাকে নেওয়া হয়েছে। এখন আলাদাভাবে কাটা, সরানো বা বন্ধ করা যাবে।');
 }
 
@@ -615,4 +779,4 @@ addEventListener('resize', () => drawOverlay());
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !/claude|anthropic/.test(location.hostname) && !(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) {
   navigator.serviceWorker.register('sw.js').catch(() => { });
 }
-window.__app = { st, importFiles, exportVideo, exportAudio, splitSel, deleteSel, commit, pv, findClip };
+window.__app = { trimPauses, autoAyat, st, importFiles, exportVideo, exportAudio, splitSel, deleteSel, commit, pv, findClip };

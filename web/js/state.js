@@ -86,7 +86,7 @@ export function splitClip(id, t) {
   if (t <= c.start + 0.03 || t >= c.start + c.dur - 0.03) return null;
   const left = t - c.start;
   const b = JSON.parse(JSON.stringify(c)); b.id = uid();
-  b.start = t; b.dur = c.dur - left; if (b.in !== undefined) b.in = c.in + left;
+  b.start = t; b.dur = c.dur - left; if (b.in !== undefined) b.in = c.in + left * (c.speed || 1);
   c.dur = left; c.fadeOut = 0; b.fadeIn = 0;
   addClip(track, b); return b;
 }

@@ -41,9 +41,32 @@
     <section class="tabp" id="tab-media">
       <label class="drop" id="drop"><input id="fileIn2" type="file" multiple>
         <b>ভিডিও, অডিও বা ছবি যোগ করুন</b><span>ক্লিক করুন বা এখানে ফাইল ছেড়ে দিন। MP4, MOV, 3GP, WebM, MKV, MP3, M4A, AAC, WAV, OGG, Opus, FLAC, AMR, AIFF, JPG, PNG… এক্সটেনশন ছাড়া ফোনের রেকর্ডিংও চলবে।</span></label>
+      <div class="sec rec"><b>🎙️ ভয়েস রেকর্ড করুন</b>
+        <p class="hint">মাইকে সরাসরি রেকর্ড করুন। থামালে প্লেহেডের জায়গায় নতুন অডিও ট্র্যাকে বসে যাবে। ভিডিও চালিয়ে তার সাথে ভয়েসওভারও দিতে পারেন।</p>
+        <label class="chk"><input type="checkbox" id="recPlay"> রেকর্ডের সময় ভিডিওটাও চালান (হেডফোন ব্যবহার করুন)</label>
+        <button class="wide" id="recBtn">● রেকর্ড শুরু</button>
+        <div class="hint" id="recInfo"></div>
+      </div>
+      <div class="sec"><b>✂️ লম্বা বিরতি ছোট করুন</b>
+        <p class="hint">নির্বাচিত অডিও/ভিডিও ক্লিপের (বা পুরো টাইমলাইনের প্রথম ক্লিপের) লম্বা নিঃশব্দ অংশ কেটে ক্লিপগুলো কাছাকাছি সরিয়ে আনে। একই ট্র্যাকের পরের ক্লিপগুলোও সরে আসে।</p>
+        <div class="row"><label>এর চেয়ে লম্বা বিরতি <span id="silMinV"></span></label><input type="range" id="silMin" min="4" max="40" value="10"></div>
+        <div class="row"><label>বিরতি রাখুন <span id="silKeepV"></span></label><input type="range" id="silKeep" min="1" max="20" value="5"></div>
+        <button class="wide" id="silGo">বিরতি ছোট করুন</button>
+        <div class="hint" id="silInfo"></div>
+      </div>
       <ul id="mediaList" class="mlist"></ul>
     </section>
     <section class="tabp" id="tab-text" hidden>
+      <div class="sec ayah"><b>🕌 আয়াত স্বয়ংক্রিয়ভাবে বসান</b>
+        <p class="hint">সূরা আর আয়াত বেছে দিন। অ্যাপ আপনার তেলাওয়াতের বিরতিগুলো খুঁজে প্রতিটা আয়াতের আরবি লেখা আর বাংলা অর্থ ঠিক সময়ে বসিয়ে দেবে।</p>
+        <select id="aySura" class="wide"></select>
+        <div class="ayrow"><label>শুরুর আয়াত <input type="number" id="ayFrom" min="1" value="1"></label><label>শেষ আয়াত <input type="number" id="ayTo" min="1" value="1"></label></div>
+        <label class="chk"><input type="checkbox" id="ayTaw"> শুরুতে আউযুবিল্লাহ পড়েছি</label>
+        <label class="chk"><input type="checkbox" id="ayBas" checked> শুরুতে বিসমিল্লাহ পড়েছি</label>
+        <label class="chk"><input type="checkbox" id="ayBn" checked> বাংলা অর্থও দেখান</label>
+        <button class="wide" id="ayGo">শুনে সময় মিলিয়ে বসান</button>
+        <div class="hint" id="ayInfo"></div>
+      </div>
       <p class="hint">প্লেহেডের জায়গায় যোগ হবে। প্রিভিউতে টেনে সরান, কোণা টেনে বড়-ছোট করুন।</p>
       <div class="grid2" id="textPresets"></div>
     </section>

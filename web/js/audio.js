@@ -141,7 +141,8 @@ export function scheduleClips(c, dest, from, to, when0, gateOK, { live = false }
       if (cl.enh) { const pm = st.p.media[cl.media] || {}; const e = buildEnh(c, cl.enh, pm, gateOK); g.connect(e.in); out = e.out; }
       out.connect(tg);
       const t0 = Math.max(when, live ? c.currentTime : 0);
-      for (const src of srcs) { src.start(t0, (cl.in || 0) + u0, len); nodes.push(src); }
+      const sp = cl.speed || 1;
+      for (const src of srcs) { if (sp !== 1) src.playbackRate.value = sp; src.start(t0, (cl.in || 0) + u0 * sp, len * sp); nodes.push(src); }
     }
   }
   return { nodes, trackGains, stop() { for (const s of nodes) { try { s.stop(); } catch (e) { } } for (const g of Object.values(trackGains)) try { g.disconnect(); } catch (e) { } } };
