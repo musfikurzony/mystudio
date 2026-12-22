@@ -131,6 +131,7 @@ $('enhPresets').addEventListener('click', e => {
   for (const c of ts) { const keep = c.enh && c.enh.match ? { match: c.enh.match, mamt: c.enh.mamt } : {}; c.enh = { preset: b.dataset.k, ...ENH_PRESETS[b.dataset.k].s, ...keep }; }
   commit('clips'); pv.refresh(); toast(`${ts.length}টি ক্লিপে "${ENH_PRESETS[b.dataset.k].n}" সাউন্ড লাগানো হয়েছে`);
 });
+$('refJump').onclick = () => { $('refSec').scrollIntoView({ behavior: 'smooth', block: 'start' }); $('refSec').classList.add('flash'); setTimeout(() => $('refSec').classList.remove('flash'), 1500); };
 $('enhOff').onclick = () => { const ts = soundTargets(); for (const c of ts) c.enh = null; commit('clips'); pv.refresh(); toast('সাউন্ড উন্নতি বন্ধ করা হয়েছে'); };
 
 // ---------- reference match ----------

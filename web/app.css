@@ -148,3 +148,6 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
 .ref .hint{margin-top:8px}
 #refCurve{width:100%;height:auto;margin-top:10px;background:var(--panel2);border-radius:10px;border:1px solid var(--line)}
 #refApply:disabled{opacity:.5}
+
+.refjump{background:linear-gradient(90deg,#c9a227,#e6c35a);color:#1a1405;font-weight:700;margin-bottom:8px}
+#refSec.flash{outline:2px solid #e6c35a;outline-offset:4px;transition:outline .3s}
