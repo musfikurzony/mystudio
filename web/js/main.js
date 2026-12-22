@@ -3,7 +3,7 @@ import {
   st, onChange, commit, emit, undo, redo, canUndo, canRedo, uid, findClip, removeClip, splitClip, addClip, mkTrack, insertTrack,
   projectDuration, contentDuration, newProject, resetHistory, loadSaved, clearSaved, saveNow, clipKind, accepts, freeStart, KIND_NAMES
 } from './state.js';
-import { importFile, restoreMedia, mediaDur, audioCtx } from './media.js';
+import { importFile, restoreMedia, mediaDur, audioCtx, decodeAudio } from './media.js';
 import { initTimeline, render as renderTL, setPlayhead, follow, zoom, fit, fmtTime } from './timeline.js';
 import * as pv from './preview.js';
 import { FONTS, FX_NAMES, visualRect, fxRect, textLayout, activeAt, wmValid } from './render.js';
@@ -38,7 +38,7 @@ async function importFiles(files) {
       const firstVisual = !st.p.tracks.some(t => (t.kind === 'video') && t.clips.length);
       if (meta.kind === 'video' && firstVisual && meta.w && meta.h) { st.p.w = Math.round(meta.w / 2) * 2; st.p.h = Math.round(meta.h / 2) * 2; pv.resize(); }
       addMediaToTimeline(meta.id, false);
-    } catch (e) { toast(`এই ফাইলটি খোলা গেল না: ${f.name}`); console.warn(e); }
+    } catch (e) { toast(e.message === 'decode' ? `${f.name}: এই ফরম্যাটের শব্দ ব্রাউজার পড়তে পারছে না (যেমন WMA বা CAF)। রেকর্ডারে M4A বা MP3 বেছে নিন।` : `এই ফাইলটি খোলা গেল না: ${f.name}`, 7000); console.warn(e); }
   }
   if (added) { commit('all'); toast(`${added}টি ফাইল যোগ হয়েছে`); if (st.p.tracks.some(t => t.clips.length)) fit(); }
 }
@@ -142,7 +142,7 @@ function refPanel(c) {
 $('refIn').onchange = async e => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
   toast('রেফারেন্স মাপা হচ্ছে…', 20000);
-  let buf = null; try { buf = await audioCtx().decodeAudioData(await file.arrayBuffer()); } catch (err) { }
+  const buf = await decodeAudio(file);
   const sp = buf && ltas(buf);
   if (!sp) return toast('এই ফাইল থেকে অডিও পড়া গেল না।');
   st.p.ref = { name: file.name, f: sp.f.map(v => Math.round(v)), db: sp.db.map(v => Math.round(v * 10) / 10) };

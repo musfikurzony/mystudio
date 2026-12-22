@@ -18,7 +18,7 @@
   <header id="top">
     <div class="brand"><b>তেলাওয়াত স্টুডিও</b><span id="pname" class="pname"></span></div>
     <div class="tools" role="toolbar" aria-label="সম্পাদনা">
-      <label class="tbtn pri" title="ফাইল যোগ করুন"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>ফাইল যোগ</span><input id="fileIn" type="file" multiple accept="video/*,audio/*,image/*,.mp4,.mov,.m4v,.webm,.mkv,.mp3,.wav,.m4a,.aac,.ogg,.opus,.flac,.amr"></label>
+      <label class="tbtn pri" title="ফাইল যোগ করুন"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>ফাইল যোগ</span><input id="fileIn" type="file" multiple></label>
       <button class="tbtn" id="bUndo" title="আগের মতো (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span>আগের মতো</span></button>
       <button class="tbtn" id="bRedo" title="আবার (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg><span>আবার</span></button>
       <button class="tbtn" id="bSplit" title="প্লেহেডে কাটুন (S)"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/></svg><span>কাটুন</span></button>
@@ -38,8 +38,8 @@
       <button role="tab" data-tab="project">প্রজেক্ট</button>
     </nav>
     <section class="tabp" id="tab-media">
-      <label class="drop" id="drop"><input id="fileIn2" type="file" multiple accept="video/*,audio/*,image/*">
-        <b>ভিডিও, অডিও বা ছবি যোগ করুন</b><span>ক্লিক করুন বা এখানে ফাইল ছেড়ে দিন। MP4, MOV, WebM, MP3, WAV, M4A, OGG, FLAC, JPG, PNG…</span></label>
+      <label class="drop" id="drop"><input id="fileIn2" type="file" multiple>
+        <b>ভিডিও, অডিও বা ছবি যোগ করুন</b><span>ক্লিক করুন বা এখানে ফাইল ছেড়ে দিন। MP4, MOV, 3GP, WebM, MKV, MP3, M4A, AAC, WAV, OGG, Opus, FLAC, AMR, AIFF, JPG, PNG… এক্সটেনশন ছাড়া ফোনের রেকর্ডিংও চলবে।</span></label>
       <ul id="mediaList" class="mlist"></ul>
     </section>
     <section class="tabp" id="tab-text" hidden>
@@ -56,7 +56,7 @@
       <button class="wide" id="enhOff">সাউন্ড উন্নতি বন্ধ করুন</button>
       <div class="sec ref"><b>রেফারেন্স ম্যাচ</b>
         <p class="hint">প্রিয় ক্বারীর একটা তেলাওয়াত (অডিও বা ভিডিও) দিন। অ্যাপ তার আওয়াজের ভারসাম্য মাপবে, মানে কোথায় কতটা ভারী আর কতটা উজ্জ্বল, তারপর আপনার কণ্ঠে সেই মতো EQ বসাবে। কণ্ঠ, সুর আর উচ্চারণ আপনারই থাকবে।</p>
-        <label class="wide filebtn"><input type="file" id="refIn" accept="audio/*,video/*" hidden>১. রেফারেন্স রেকর্ডিং দিন</label>
+        <label class="wide filebtn"><input type="file" id="refIn" hidden>১. রেফারেন্স রেকর্ডিং দিন</label>
         <div class="hint" id="refInfo">কোনো রেফারেন্স দেওয়া হয়নি।</div>
         <button class="wide" id="refApply" disabled>২. আমার কণ্ঠ মেলান</button>
         <canvas id="refCurve" width="560" height="180" hidden></canvas>

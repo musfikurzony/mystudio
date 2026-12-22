@@ -52,7 +52,7 @@ function peakDb(f, f0, gain, q, sr = 48000) {
 }
 export const bankDb = (f, gains) => gains.reduce((s, g, j) => s + (g ? peakDb(f, MATCH_F[j], g, MATCH_Q) : 0), 0);
 
-// EQ gains (dB) for MATCH_F that move `mine` towards `ref`. Limited to ±8 dB, no overall level change.
+// EQ gains (dB) for MATCH_F that move `mine` towards `ref`. Limited to ±6 dB, no overall level change.
 export function matchGains(ref, mine) {
   const n = Math.min(ref.db.length, mine.db.length), f = ref.f.slice(0, n);
   let d = f.map((_, i) => ref.db[i] - mine.db[i]);
@@ -60,9 +60,12 @@ export function matchGains(ref, mine) {
   const peak = Math.max(...ref.db); d = d.map((v, i) => ref.db[i] < peak - 80 || mine.db[i] < Math.max(...mine.db) - 80 ? 0 : v);
   const mid = f.map((x, i) => x >= 250 && x <= 4000 ? d[i] : null).filter(v => v !== null), off = mid.reduce((a, b) => a + b, 0) / mid.length;
   d = d.map(v => v - off);
-  d = d.map((v, i) => (d[Math.max(0, i - 1)] + 2 * v + d[Math.min(n - 1, i + 1)]) / 4); // 1/3-octave smoothing
+  // broad smoothing (about 2/3 octave each side): follow the overall tone, not single harmonics
+  // or codec artefacts of a heavily compressed reference
+  const sm = d.map((_, i) => { let a = 0, wsum = 0; for (let k = -4; k <= 4; k++) { const j = i + k; if (j < 0 || j >= n) continue; const wk = 5 - Math.abs(k); a += d[j] * wk; wsum += wk; } return a / wsum; });
+  d = sm.map((v, i) => f[i] > 8000 ? Math.max(-3, Math.min(3, v)) : v); // highs are least reliable
   const at = x => { let k = 0; while (k < n - 1 && f[k + 1] <= x) k++; const t = k < n - 1 ? (Math.log(x) - Math.log(f[k])) / (Math.log(f[k + 1]) - Math.log(f[k])) : 0; return d[k] + (d[Math.min(n - 1, k + 1)] - d[k]) * Math.max(0, Math.min(1, t)); };
-  const T = MATCH_F.map(x => Math.max(-8, Math.min(8, at(x))));
+  const T = MATCH_F.map(x => Math.max(-6, Math.min(6, at(x))));
   const g = T.slice();
   for (let it = 0; it < 8; it++) MATCH_F.forEach((x, j) => { g[j] = Math.max(-10, Math.min(10, g[j] + .6 * (T[j] - bankDb(x, g)))); });
   return g.map(v => Math.round(v * 10) / 10);
