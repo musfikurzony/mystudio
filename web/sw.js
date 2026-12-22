@@ -1,7 +1,7 @@
 // Offline cache for the app shell. Bump VERSION when files change.
-const VERSION = 'tilawat-v7';
+const VERSION = 'tilawat-v8';
 const SHELL = ['./', 'index.html', 'app.css', 'manifest.webmanifest',
-  'js/main.js', 'js/state.js', 'js/idb.js', 'js/media.js', 'js/audio.js', 'js/render.js', 'js/preview.js', 'js/timeline.js', 'js/export.js', 'js/framesrc.js', 'js/wmlearn.js', 'js/refmatch.js', 'js/denoise.js', 'vendor/rnnoise/rnnoise.js', 'vendor/rnnoise/rnnoise.wasm', 'vendor/amr/decode-amr.js', 'vendor/amr/src/amr.wasm.js',
+  'js/main.js', 'js/state.js', 'js/idb.js', 'js/media.js', 'js/audio.js', 'js/render.js', 'js/preview.js', 'js/timeline.js', 'js/export.js', 'js/framesrc.js', 'js/wmlearn.js', 'js/refmatch.js', 'js/denoise.js', 'js/trans.js', 'vendor/rnnoise/rnnoise.js', 'vendor/rnnoise/rnnoise.wasm', 'vendor/amr/decode-amr.js', 'vendor/amr/src/amr.wasm.js',
   'vendor/mp4box.all.min.js', 'vendor/mp4-muxer.js', 'vendor/lame.min.js', 'vendor/kalpurush.woff2', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });

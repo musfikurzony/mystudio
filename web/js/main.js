@@ -11,6 +11,7 @@ import { learnWatermark } from './wmlearn.js';
 import { ltas, matchGains, drawCurve, describe } from './refmatch.js';
 import { ENH_PRESETS, ENH_CTL } from './audio.js';
 import { ensureAi } from './denoise.js';
+import { TRANS, TRANS_ICON, prevTouching } from './trans.js';
 import { exportVideo, exportAudio, exportStill, saveBlob, capabilities } from './export.js';
 
 const $ = id => document.getElementById(id);
@@ -176,7 +177,7 @@ $('refApply').onclick = () => {
     const m = st.media[c.media]; if (!m || !m.buffer) continue;
     const key = c.media + (c.ai > 0 ? ':ai' : '');
     const mine = cache[key] || (cache[key] = mediaSpectrum(c.media, c.ai > 0)); if (!mine) continue;
-    const match = matchGains(r, mine), base = c.enh || { ...ENH_PRESETS.natural.s };
+    const match = matchGains(r, mine), base = c.enh || { ...ENH_PRESETS.masjid.s }; // no sound yet: start from the mosque reverb
     if (c.enh && c.enh.match && JSON.stringify(c.enh.match) === JSON.stringify(match) && !c.enh.mOff) { done++; continue; }
     // the match takes over the tone controls; noise, level, reverb and echo stay as they were
     c.enh = { ...base, preset: 'custom', body: 0, mud: 0, pres: 0, air: 0, drive: base.drive || 0, match, mamt: base.mamt ?? 100, mOff: false };
@@ -201,6 +202,26 @@ $('refPlay').onclick = () => {
   const g = c.createGain(); g.gain.value = .8; refSrc.connect(g); g.connect(c.destination);
   refSrc.onended = () => { refSrc = null; refPanel(); }; refSrc.start(); refPanel();
 };
+
+// ---------- transitions ----------
+$('trPresets').innerHTML = Object.entries(TRANS).map(([k, n]) => `<button class="trbtn" data-k="${k}"><i>${TRANS_ICON[k]}</i>${n}</button>`).join('');
+$('trDur').oninput = () => { $('trDurV').textContent = bnum((+$('trDur').value).toFixed(1)) + ' সে'; };
+function trTargets() {
+  const f = st.sel && findClip(st.sel);
+  if (f && f.track.kind === 'video') return prevTouching(f.track, f.clip) ? [f.clip] : [];
+  const out = []; for (const tr of st.p.tracks) if (tr.kind === 'video') for (const c of tr.clips) if (prevTouching(tr, c)) out.push(c);
+  return out;
+}
+$('trPresets').addEventListener('click', e => {
+  const b = e.target.closest('.trbtn'); if (!b) return; const ts = trTargets();
+  if (!ts.length) return toast(st.sel ? 'এই ক্লিপের ঠিক আগে লেগে থাকা কোনো ক্লিপ নেই। দুটো ক্লিপ পাশাপাশি রাখুন বা "কাটুন" দিয়ে ভাগ করুন।' : 'ভিডিও লেয়ারে পাশাপাশি লেগে থাকা কোনো দুটো ক্লিপ নেই। আগে "কাটুন" দিয়ে ভাগ করুন বা দুটো ক্লিপ পাশাপাশি রাখুন।', 7000);
+  for (const c of ts) c.tr = { type: b.dataset.k, d: +$('trDur').value };
+  commit('clips'); renderInspector(true);
+  const p = trPairsAt(ts[0]); if (p) { pv.seek(Math.max(0, p - .6)); }
+  toast(`${bnum(ts.length)}টি জায়গায় "${TRANS[b.dataset.k]}" ট্রানজিশন বসানো হয়েছে। চালিয়ে দেখুন।`, 5000);
+});
+const trPairsAt = c => c ? c.start - (c.tr?.d || .8) / 2 : null;
+$('trNone').onclick = () => { const ts = trTargets(); let n = 0; for (const c of ts) if (c.tr) { delete c.tr; n++; } commit('clips'); renderInspector(true); toast(n ? `${bnum(n)}টি ট্রানজিশন সরানো হয়েছে` : 'সরানোর মতো কোনো ট্রানজিশন নেই'); };
 
 // ---------- AI noise removal ----------
 $('aiAmt').oninput = () => { $('aiAmtV').textContent = bnum($('aiAmt').value) + '%'; };
@@ -257,7 +278,7 @@ function formHTML(fields, prefix) {
     return `<label class="fld"><span>${f.l}${out}</span>${inp}</label>`;
   }).join('');
 }
-const fmtVal = (f, v) => (f.fmt ? f.fmt(v) : (f.step < 1 ? (+v).toFixed(f.step < .1 ? 2 : 1) : Math.round(v))) + (f.u || '');
+const fmtVal = (f, v) => String((f.fmt ? f.fmt(v) : (f.step < 1 ? (+v).toFixed(f.step < .1 ? 2 : 1) : Math.round(v))) + (f.u || '')).replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[d]);
 function bindForm(fields, prefix, after) {
   fields.forEach((f, i) => {
     const id = `${prefix}_${i}`;
@@ -330,6 +351,11 @@ function renderInspector(force) {
       fields.push({ t: 'sel', l: 'ফ্রেমে বসানো', o: [['contain', 'পুরোটা দেখান'], ['cover', 'ফ্রেম ভরে দিন'], ['stretch', 'টেনে মিলান']], ...P('fit', 'contain') },
         { t: 'pair', f: [{ t: 'range', l: 'আকার', min: .1, max: 4, step: .01, ...P('scale', 1), fmt: v => Math.round(v * 100), u: '%' }, { t: 'range', l: 'স্বচ্ছতা', min: 0, max: 1, step: .01, ...P('opacity', 1), fmt: v => Math.round(v * 100), u: '%' }] },
         { t: 'pair', f: [{ t: 'range', l: 'বাম-ডান', min: -1, max: 1, step: .005, ...P('x', 0), fmt: v => Math.round(v * 100), u: '%' }, { t: 'range', l: 'উপর-নিচ', min: -1, max: 1, step: .005, ...P('y', 0), fmt: v => Math.round(v * 100), u: '%' }] });
+    }
+    if (kind === 'video' && prevTouching(f.track, c)) {
+      fields.push({ t: 'head', l: 'ট্রানজিশন (আগের ক্লিপ থেকে)' },
+        { t: 'sel', l: 'ধরন', o: [['', 'নেই (সোজা কাট)'], ...Object.entries(TRANS)], get: () => c.tr?.type || '', set: v => { if (!v) delete c.tr; else c.tr = { type: v, d: c.tr?.d || .8 }; } });
+      if (c.tr) fields.push({ t: 'range', l: 'ট্রানজিশনের সময়', min: .2, max: 2, step: .1, u: ' সে', get: () => c.tr.d || .8, set: v => { c.tr.d = v; } });
     }
     if (st.media[c.media]?.buffer) {
       fields.push({ t: 'range', l: 'ভলিউম', min: 0, max: 2, step: .01, ...P('vol', 1), fmt: v => Math.round(v * 100), u: '%' });

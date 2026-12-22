@@ -1,5 +1,6 @@
 // Audio: recitation enhancement chain, loudness, preview scheduling and offline mixing.
 import { st } from './state.js';
+import { audioTrFades } from './trans.js';
 
 export const ENH_PRESETS = {
   natural: { n: 'প্রাকৃতিক', s: { gate: 20, hp: 70, body: 0, mud: -1.5, pres: 1.5, air: 1, comp: 30, drive: 0, rev: 18, size: 1.6, pre: 20, echo: 0, etime: 300 } },
@@ -119,6 +120,7 @@ export function scheduleClips(c, dest, from, to, when0, gateOK, { live = false }
   for (const tr of st.p.tracks) {
     if (tr.kind !== 'audio' && tr.kind !== 'video') continue;
     const tg = c.createGain(); tg.gain.value = tr.muted ? 0 : tr.vol; tg.connect(dest); trackGains[tr.id] = tg;
+    const tf = audioTrFades(tr);
     for (const cl of tr.clips) {
       const m = st.media[cl.media]; if (!m || !m.buffer) continue;
       const vol = cl.vol ?? 1; if (vol <= 0) continue;
@@ -130,7 +132,7 @@ export function scheduleClips(c, dest, from, to, when0, gateOK, { live = false }
         const s1 = c.createBufferSource(); s1.buffer = m.aiBuf; const g1 = c.createGain(); g1.gain.value = ai; s1.connect(g1); g1.connect(g); srcs.push(s1);
         if (ai < 1) { const s0 = c.createBufferSource(); s0.buffer = m.buffer; const g0 = c.createGain(); g0.gain.value = 1 - ai; s0.connect(g0); g0.connect(g); srcs.push(s0); }
       } else { const s0 = c.createBufferSource(); s0.buffer = m.buffer; s0.connect(g); srcs.push(s0); }
-      const fi = cl.fadeIn || 0, fo = cl.fadeOut || 0, D = cl.dur;
+      const xf = tf.get(cl.id) || {}, fi = Math.max(cl.fadeIn || 0, xf.in || 0), fo = Math.max(cl.fadeOut || 0, xf.out || 0), D = cl.dur;
       const env = u => vol * Math.max(0, Math.min(1, fi > 0 ? u / fi : 1, fo > 0 ? (D - u) / fo : 1));
       g.gain.setValueAtTime(env(u0), when);
       if (fi > 0 && u0 < fi) g.gain.linearRampToValueAtTime(vol, when + (fi - u0));

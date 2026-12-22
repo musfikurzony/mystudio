@@ -1,6 +1,7 @@
 // Export: MP4 video (WebCodecs + mp4-muxer), MP3/WAV audio, PNG still.
 import { st, projectDuration } from './state.js';
 import { drawFrame, activeAt } from './render.js';
+import { clipWindow, srcTime } from './trans.js';
 import { mixOffline, toWav, toMp3 } from './audio.js';
 import { CodecSource, SeekSource } from './framesrc.js';
 
@@ -53,28 +54,34 @@ export async function exportStill(t) {
   return { blob, ext: 'png' };
 }
 
-// one source per video clip (clips may share media at different times)
-async function prepareSources(srcs) {
-  for (const tr of st.p.tracks) {
-    if (tr.kind !== 'video' || tr.hidden) continue;
-    for (const c of tr.clips) {
-      const m = st.media[c.media]; if (!m || m.kind !== 'video') continue;
-      let s = null;
-      if (m.isMp4 && window.VideoDecoder) { try { s = await CodecSource.create(m.file); } catch (e) { s = null; } }
-      if (!s) s = await SeekSource.create(m.url);
-      srcs.set(c.id, s);
-    }
-  }
+// one source per video clip (clips may share media at different times). Sources are opened when a
+// clip first needs a frame and closed once it is over, so only a few decoders run at a time.
+async function prepareSources(srcs) { srcs.clear(); }
+async function openSource(c) {
+  const m = st.media[c.media];
+  if (m.isMp4 && window.VideoDecoder) { try { return await CodecSource.create(m.file); } catch (e) { } }
+  return SeekSource.create(m.url);
 }
 async function gather(srcs, t) {
   const vis = new Map();
   for (const tr of st.p.tracks) {
     if (tr.kind !== 'video' || tr.hidden) continue;
     for (const c of tr.clips) {
-      if (!activeAt(c, t)) continue;
       const m = st.media[c.media]; if (!m) continue;
+      const [ws, we] = clipWindow(tr, c);
+      if (t >= we) { const s = srcs.get(c.id); if (s && s !== 'done') { try { s.close(); } catch (e) { } srcs.set(c.id, 'done'); } continue; }
+      if (t < ws) continue;
       if (m.kind === 'image') { vis.set(c.id, m.img); continue; }
-      const s = srcs.get(c.id); if (s) vis.set(c.id, await s.frameAt((c.in || 0) + (t - c.start)));
+      if (m.kind !== 'video') continue;
+      let s = srcs.get(c.id); if (s === 'done') continue;
+      if (!s) { s = await openSource(c); srcs.set(c.id, s); }
+      let f = null;
+      try { f = await s.frameAt(srcTime(c, t)); }
+      catch (e) { // a hardware/software decoder gave up: carry on with the slower seeking source
+        console.warn('decoder failed, falling back', e); try { s.close(); } catch (x) { }
+        s = await SeekSource.create(m.url); srcs.set(c.id, s); f = await s.frameAt(srcTime(c, t));
+      }
+      if (f) vis.set(c.id, f);
     }
   }
   return vis;

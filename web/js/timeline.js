@@ -1,3 +1,4 @@
+import { TRANS, TRANS_ICON, prevTouching } from './trans.js';
 // Multi-track timeline: tracks, clips, drag to move / trim, snapping, ruler and playhead.
 import { st, commit, findClip, accepts, mediaMaxDur, projectDuration, emit } from './state.js';
 import { FX_NAMES } from './render.js';
@@ -5,7 +6,8 @@ import { FX_NAMES } from './render.js';
 const ROW = 56, HEAD = 132;
 let root, scroller, inner, ruler, rowsEl, playhead, cb = {};
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const fmt = s => { s = Math.max(0, s); const m = Math.floor(s / 60), x = s - m * 60; return m + ':' + x.toFixed(1).padStart(4, '0'); };
+const bd = v => String(v).replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[d]);
+const fmt = s => { s = Math.max(0, s); const m = Math.floor(s / 60), x = s - m * 60; return bd(m + ':' + x.toFixed(1).padStart(4, '0')); };
 
 export function initTimeline(el, callbacks) {
   root = el; cb = callbacks;
@@ -73,8 +75,9 @@ function clipHTML(tr, c) {
     if (rt && rt.peaks && (tr.kind === 'audio' || (c.vol ?? 1) > 0)) body = `<canvas class="wf" data-clip="${c.id}" width="${Math.min(4000, Math.ceil(w))}" height="${tr.kind === 'audio' ? 34 : 16}"></canvas>`;
   }
   const fades = (c.fadeIn ? `<i class="fi" style="width:${Math.min(w, c.fadeIn * st.pps)}px"></i>` : '') + (c.fadeOut ? `<i class="fo" style="width:${Math.min(w, c.fadeOut * st.pps)}px"></i>` : '');
+  const trb = tr.kind === 'video' && c.tr && TRANS[c.tr.type] && prevTouching(tr, c) ? `<i class="trb" title="${TRANS[c.tr.type]}">${TRANS_ICON[c.tr.type]}</i>` : '';
   return `<div class="clip k-${tr.kind}${sel}" data-clip="${c.id}" style="left:${left}px;width:${w}px;${style}" title="${label}">
-    ${body}${fades}<span class="lbl">${label}</span><b class="h l" data-h="l"></b><b class="h r" data-h="r"></b></div>`;
+    ${trb}${body}${fades}<span class="lbl">${label}</span><b class="h l" data-h="l"></b><b class="h r" data-h="r"></b></div>`;
 }
 
 function drawWave(cv) {
@@ -99,7 +102,7 @@ function drawRuler() {
   for (let t = Math.floor(t0 / step) * step; t < t0 + W / st.pps + step; t += step) {
     const x = (t - t0) * st.pps; if (x < -40) continue;
     g.beginPath(); g.moveTo(x + .5, 14); g.lineTo(x + .5, 26); g.stroke();
-    const m = Math.floor(t / 60), s = t - m * 60; g.fillText(`${m}:${(step < 1 ? s.toFixed(1) : String(Math.round(s))).padStart(step < 1 ? 4 : 2, '0')}`, x + 3, 11);
+    const m = Math.floor(t / 60), s = t - m * 60; g.fillText(bd(`${m}:${(step < 1 ? s.toFixed(1) : String(Math.round(s))).padStart(step < 1 ? 4 : 2, '0')}`), x + 3, 11);
     for (let k = 1; k < 5; k++) { const xx = x + k * step * st.pps / 5; g.beginPath(); g.moveTo(xx + .5, 21); g.lineTo(xx + .5, 26); g.stroke(); }
   }
 }

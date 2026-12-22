@@ -1,6 +1,7 @@
 // Live preview: keeps video elements in sync with the playhead and plays the mixed audio.
 import { st, projectDuration } from './state.js';
 import { drawFrame, activeAt } from './render.js';
+import { clipWindow, srcTime } from './trans.js';
 import { audioCtx } from './media.js';
 import { scheduleClips, prepareCtx, enhTail, limiter } from './audio.js';
 
@@ -38,12 +39,14 @@ function syncVideos(t, go) {
     if (tr.kind !== 'video') continue;
     for (const c of tr.clips) {
       const m = st.media[c.media]; if (!m || m.kind !== 'video') continue;
-      const near = activeAt(c, t) || (go && t < c.start && c.start - t < 1.5);
+      const [ws, we] = clipWindow(tr, c), on = t >= ws && t < we;
+      const near = on || (go && t < ws && ws - t < 1.5);
       if (!near) continue;
       const v = elFor(c); live.add(c.id);
-      const want = Math.max(0, (c.in || 0) + (t - c.start));
-      if (!activeAt(c, t)) { if (!v.paused) v.pause(); if (Math.abs(v.currentTime - (c.in || 0)) > .05) v.currentTime = c.in || 0; continue; }
-      if (go) {
+      const want = srcTime(c, t);
+      if (!on) { if (!v.paused) v.pause(); const w0 = srcTime(c, ws); if (Math.abs(v.currentTime - w0) > .05) v.currentTime = w0; continue; }
+      const held = want !== (c.in || 0) + (t - c.start); // before the source starts / after it ends: hold the frame
+      if (go && !held) {
         if (v.paused) { v.currentTime = want; v.play().catch(() => { }); }
         else if (Math.abs(v.currentTime - want) > .25) v.currentTime = want;
       } else {

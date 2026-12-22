@@ -1,5 +1,6 @@
 // Compositor: draws one frame of the timeline onto a 2D canvas.
 // getVisual(clip, srcTime) -> CanvasImageSource | null (video element, VideoFrame or image)
+import { trPairs, srcTime } from './trans.js';
 import { st } from './state.js';
 
 export const FONTS = [
@@ -79,6 +80,41 @@ function wmMask(m) {
   a = new Uint8Array(m.w * m.h); let i = 0, v = 0; for (const n of m.m.split(',')) { a.fill(v, i, i + +n); i += +n; v ^= 1; }
   if (wmCache.size > 20) wmCache.clear(); wmCache.set(m.m, a); return a;
 }
+// smooth hole filling: average down a pyramid using only known pixels, then fill back up
+export function pullPush(src, hole, W, H) {
+  const lv = []; let w = W, h = H, c = new Float32Array(W * H * 3), a = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) if (!hole[i]) { a[i] = 1; c[i * 3] = src[i * 4]; c[i * 3 + 1] = src[i * 4 + 1]; c[i * 3 + 2] = src[i * 4 + 2]; }
+  lv.push({ w, h, c, a });
+  while (w > 1 || h > 1) {
+    const nw = Math.max(1, (w + 1) >> 1), nh = Math.max(1, (h + 1) >> 1), nc = new Float32Array(nw * nh * 3), na = new Float32Array(nw * nh);
+    for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) {
+      let s0 = 0, s1 = 0, s2 = 0, sa = 0;
+      for (let dy = 0; dy < 2; dy++) for (let dx = 0; dx < 2; dx++) { const xx = 2 * x + dx, yy = 2 * y + dy; if (xx >= w || yy >= h) continue; const j = yy * w + xx, wa = a[j]; s0 += c[j * 3] * wa; s1 += c[j * 3 + 1] * wa; s2 += c[j * 3 + 2] * wa; sa += wa; }
+      const k = y * nw + x; if (sa > 0) { nc[k * 3] = s0 / sa; nc[k * 3 + 1] = s1 / sa; nc[k * 3 + 2] = s2 / sa; } na[k] = Math.min(1, sa);
+    }
+    w = nw; h = nh; c = nc; a = na; lv.push({ w, h, c, a });
+  }
+  for (let l = lv.length - 2; l >= 0; l--) {
+    const L = lv[l], U = lv[l + 1];
+    for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) {
+      const j = y * L.w + x, al = L.a[j]; if (al >= 1) continue;
+      // bilinear sample of the coarser level
+      const fx = Math.min(U.w - 1, Math.max(0, (x - .5) / 2)), fy = Math.min(U.h - 1, Math.max(0, (y - .5) / 2));
+      const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(U.w - 1, x0 + 1), y1 = Math.min(U.h - 1, y0 + 1), tx = fx - x0, ty = fy - y0;
+      for (let k = 0; k < 3; k++) {
+        const v = (U.c[(y0 * U.w + x0) * 3 + k] * (1 - tx) + U.c[(y0 * U.w + x1) * 3 + k] * tx) * (1 - ty) + (U.c[(y1 * U.w + x0) * 3 + k] * (1 - tx) + U.c[(y1 * U.w + x1) * 3 + k] * tx) * ty;
+        L.c[j * 3 + k] = L.c[j * 3 + k] * al + v * (1 - al);
+      }
+      L.a[j] = 1;
+    }
+  }
+  return lv[0].c;
+}
+function wmOverlay(m) {
+  const key = 'o' + m.s.slice(0, 64) + m.b.slice(-64) + m.b.length; let o = wmCache.get(key); if (o) return o;
+  const dec = t => { const z = atob(t), u = new Uint8Array(z.length); for (let i = 0; i < z.length; i++) u[i] = z.charCodeAt(i); return u; };
+  o = { s: dec(m.s), b: dec(m.b) }; wmCache.set(key, o); return o;
+}
 const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]];
 const grain = (x, y) => { const s = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; return s - Math.floor(s); };
 export const wmValid = (c, W, H) => { const m = c.wm, B = wmBox(c, W, H); return !!(m && m.m && B && m.W === W && m.H === H && m.x0 === B.x0 && m.y0 === B.y0 && m.w === B.w && m.h === B.h); };
@@ -90,23 +126,27 @@ function delogo(ctx, c, W, H) {
     // clean pixels to its left, right, top and bottom (weighted by closeness)
     const M = wmMask(c.wm), N = S * (h + 2), hole = new Uint8Array(N);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (M[y * w + x]) hole[(y + 1) * S + x + 1] = 1;
-    const src = new Uint8ClampedArray(d), acc = [0, 0, 0];
+    const src = new Uint8ClampedArray(d), OV = c.wm.s ? wmOverlay(c.wm) : null, trust = new Float32Array(N);
+    const fill = pullPush(src, hole, S, h + 2);
     for (let y = 1; y <= h; y++) for (let x = 1; x <= w; x++) {
-      const i = y * S + x; if (!hole[i]) continue; let tw = 0; acc[0] = acc[1] = acc[2] = 0;
-      for (const [dx, dy] of DIRS) {
-        let xx = x, yy = y, n = 0;
-        do { xx += dx; yy += dy; n++; } while (xx > 0 && yy > 0 && xx <= w && yy <= h && hole[yy * S + xx] && n < 60);
-        const q = (yy * S + xx) * 4, wq = 1 / (n * n);
-        acc[0] += src[q] * wq; acc[1] += src[q + 1] * wq; acc[2] += src[q + 2] * wq; tw += wq;
+      const i = y * S + x; if (!hole[i]) continue;
+      const p0 = fill[i * 3], p1 = fill[i * 3 + 1], p2 = fill[i * 3 + 2];
+      let o0 = p0, o1 = p1, o2 = p2;
+      if (OV) { // undo the overlay measured for this pixel: background = (observed - b) / s
+        const j = (y - 1) * w + (x - 1), sl = OV.s[j] / 200, q = i * 4;
+        const r0 = (src[q] - (OV.b[j * 3] * 2 - 255)) / sl, r1 = (src[q + 1] - (OV.b[j * 3 + 1] * 2 - 255)) / sl, r2 = (src[q + 2] - (OV.b[j * 3 + 2] * 2 - 255)) / sl;
+        const diff = (Math.abs(r0 - p0) + Math.abs(r1 - p1) + Math.abs(r2 - p2)) / 3;
+        const t = Math.max(0, Math.min(1, (sl - .35) / .25)) * Math.max(0, Math.min(1, 1 - (diff - 90) / 60));
+        o0 = p0 + (r0 - p0) * t; o1 = p1 + (r1 - p1) * t; o2 = p2 + (r2 - p2) * t; trust[i] = t;
       }
-      d[i * 4] = acc[0] / tw; d[i * 4 + 1] = acc[1] / tw; d[i * 4 + 2] = acc[2] / tw;
+      d[i * 4] = o0; d[i * 4 + 1] = o1; d[i * 4 + 2] = o2;
     }
     const passes = 1 + Math.round((c.amt ?? 20) / 100 * 5);
     for (let p = 0; p < passes; p++) for (let y = 1; y <= h; y++) for (let x = 1; x <= w; x++) {
-      const i = y * S + x; if (!hole[i]) continue;
+      const i = y * S + x; if (!hole[i] || trust[i] > .6) continue;
       for (let k = 0; k < 3; k++) d[i * 4 + k] = (d[i * 4 + k] * 2 + d[(i - 1) * 4 + k] + d[(i + 1) * 4 + k] + d[(i - S) * 4 + k] + d[(i + S) * 4 + k]) / 6;
     }
-    for (let y = 1; y <= h; y++) for (let x = 1; x <= w; x++) { const i = y * S + x; if (!hole[i]) continue; const n = (grain(x0 + x, y0 + y) - .5) * 6; for (let k = 0; k < 3; k++) d[i * 4 + k] += n; }
+    for (let y = 1; y <= h; y++) for (let x = 1; x <= w; x++) { const i = y * S + x; if (!hole[i] || trust[i] > .6) continue; const n = (grain(x0 + x, y0 + y) - .5) * 6 * (1 - trust[i]); for (let k = 0; k < 3; k++) d[i * 4 + k] += n; }
     ctx.putImageData(img, x0 - 1, y0 - 1); return;
   }
   const px = (x, y, k) => d[(y * S + x) * 4 + k], out = new Uint8ClampedArray(d);
@@ -141,6 +181,42 @@ function applyFx(ctx, c, t, W, H) {
   ctx.restore();
 }
 
+function drawVid(ctx, c, t, gv, W, H, o = {}) {
+  const src = gv(c, srcTime(c, t)); if (!src) return;
+  const r = visualRect(c, W, H); if (!r) return;
+  const tt = Math.max(c.start, Math.min(c.start + c.dur - 1e-3, t));
+  ctx.save();
+  if (o.clip) { ctx.beginPath(); ctx.rect(...o.clip); ctx.clip(); }
+  if (o.circle !== undefined) { ctx.beginPath(); ctx.arc(W / 2, H / 2, Math.max(.1, o.circle), 0, Math.PI * 2); ctx.clip(); }
+  if (o.dx || o.dy) ctx.translate(o.dx || 0, o.dy || 0);
+  if (o.scale || o.rot) { ctx.translate(W / 2, H / 2); if (o.rot) ctx.rotate(o.rot); if (o.scale) ctx.scale(o.scale, o.scale); ctx.translate(-W / 2, -H / 2); }
+  if (o.filter) ctx.filter = o.filter;
+  ctx.globalAlpha = (c.opacity ?? 1) * fadeAlpha(c, tt) * (o.alpha ?? 1);
+  try { ctx.drawImage(src, r.x, r.y, r.w, r.h); } catch (e) { }
+  ctx.restore();
+}
+function drawTransition(ctx, p, t, gv, W, H) {
+  const x = Math.max(0, Math.min(1, (t - p.t0) / p.d)), e = x * x * (3 - 2 * x), A = p.a, B = p.b;
+  const d = (c, o) => drawVid(ctx, c, t, gv, W, H, o), tri = 1 - Math.abs(e * 2 - 1);
+  switch (p.type) {
+    case 'black': case 'white':
+      d(e < .5 ? A : B); ctx.save(); ctx.globalAlpha = tri; ctx.fillStyle = p.type === 'black' ? '#000' : '#fff'; ctx.fillRect(0, 0, W, H); ctx.restore(); break;
+    case 'blur': { const b = tri * 28 * H / 720; d(A, { filter: `blur(${b}px)` }); d(B, { alpha: e, filter: `blur(${b}px)` }); break; }
+    case 'zoom': d(A, { scale: 1 + e * .6, alpha: 1 - e * .3 }); d(B, { scale: 1.25 - .25 * e, alpha: e }); break;
+    case 'zoomOut': d(A, { scale: 1 - e * .35, alpha: 1 - e * .3 }); d(B, { scale: .8 + .2 * e, alpha: e }); break;
+    case 'spin': d(A, { rot: e * Math.PI * .5, scale: 1 - e * .5, alpha: 1 - e }); d(B, { rot: (e - 1) * Math.PI * .5, scale: .5 + e * .5, alpha: e }); break;
+    case 'circle': d(A); d(B, { circle: e * Math.hypot(W, H) / 2 }); break;
+    case 'wipeL': d(A); d(B, { clip: [0, 0, W * e, H] }); break;
+    case 'wipeR': d(A); d(B, { clip: [W * (1 - e), 0, W * e, H] }); break;
+    case 'wipeU': d(A); d(B, { clip: [0, H * (1 - e), W, H * e] }); break;
+    case 'wipeD': d(A); d(B, { clip: [0, 0, W, H * e] }); break;
+    case 'slideL': d(A, { dx: -W * e }); d(B, { dx: W * (1 - e) }); break;
+    case 'slideR': d(A, { dx: W * e }); d(B, { dx: -W * (1 - e) }); break;
+    case 'slideU': d(A, { dy: -H * e }); d(B, { dy: H * (1 - e) }); break;
+    case 'slideD': d(A, { dy: H * e }); d(B, { dy: -H * (1 - e) }); break;
+    default: d(A); d(B, { alpha: e }); // fade
+  }
+}
 export function drawFrame(ctx, t, getVisual) {
   const { w: W, h: H } = st.p;
   ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1; ctx.filter = 'none';
@@ -148,14 +224,13 @@ export function drawFrame(ctx, t, getVisual) {
   const tracks = st.p.tracks;
   for (let i = tracks.length - 1; i >= 0; i--) {
     const tr = tracks[i]; if (tr.hidden || tr.kind === 'audio') continue;
+    const busy = new Set();
+    if (tr.kind === 'video') for (const p of trPairs(tr)) if (t >= p.t0 && t < p.t1) { drawTransition(ctx, p, t, getVisual, W, H); busy.add(p.a.id); busy.add(p.b.id); }
     for (const c of tr.clips) {
       if (!activeAt(c, t)) continue;
       if (tr.kind === 'video') {
-        const src = getVisual(c, (c.in || 0) + (t - c.start)); if (!src) continue;
-        const r = visualRect(c, W, H); if (!r) continue;
-        ctx.globalAlpha = (c.opacity ?? 1) * fadeAlpha(c, t);
-        try { ctx.drawImage(src, r.x, r.y, r.w, r.h); } catch (e) { }
-        ctx.globalAlpha = 1;
+        if (busy.has(c.id)) continue;
+        drawVid(ctx, c, t, getVisual, W, H);
       } else if (tr.kind === 'text') drawText(ctx, c, t, W, H);
       else if (tr.kind === 'fx') applyFx(ctx, c, t, W, H);
     }

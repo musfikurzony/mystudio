@@ -34,6 +34,7 @@
       <button role="tab" data-tab="media" aria-selected="true">মিডিয়া</button>
       <button role="tab" data-tab="text">টেক্সট</button>
       <button role="tab" data-tab="fx">ইফেক্ট</button>
+      <button role="tab" data-tab="trans">ট্রানজিশন</button>
       <button role="tab" data-tab="sound">সাউন্ড</button>
       <button role="tab" data-tab="project">প্রজেক্ট</button>
     </nav>
@@ -49,6 +50,12 @@
     <section class="tabp" id="tab-fx" hidden>
       <p class="hint">ইফেক্ট তার নিচের সব লেয়ারে কাজ করে। প্রিভিউতে বক্সটা টেনে জায়গা ঠিক করুন।</p>
       <div class="grid2" id="fxPresets"></div>
+    </section>
+    <section class="tabp" id="tab-trans" hidden>
+      <p class="hint" id="trHint">দুটো ক্লিপ যেখানে পাশাপাশি লেগে আছে (যেমন "কাটুন" দিয়ে ভাগ করা), সেখানে ট্রানজিশন বসে। একটা ক্লিপ নির্বাচন করলে শুধু তার শুরুতে বসবে, না করলে সব কাটে বসবে।</p>
+      <div class="airow"><span style="min-width:auto">সময়</span><input type="range" id="trDur" min="0.2" max="2" step="0.1" value="0.8"><span id="trDurV">০.৮ সে</span></div>
+      <div class="grid3" id="trPresets"></div>
+      <button class="wide" id="trNone">ট্রানজিশন সরিয়ে দিন</button>
     </section>
     <section class="tabp" id="tab-sound" hidden>
       <p class="hint" id="soundHint">একটা অডিও বা ভিডিও ক্লিপ নির্বাচন করে প্রিসেট দিন। কিছু নির্বাচন না থাকলে সব ক্লিপে লাগবে।</p>

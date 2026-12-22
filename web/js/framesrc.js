@@ -47,7 +47,8 @@ export class CodecSource {
   async frameAt(t) {
     const tu = t * 1e6;
     if (this.err) throw this.err;
-    if (tu < this.last - 1000 || (this.cur && tu - this.cur.timestamp > 3e6 && this.queue.length === 0 && !this.hasAhead(tu))) this.reset(tu);
+    if (!this.used) { this.used = true; if (tu > 1e6) this.reset(tu); } // start at the nearest keyframe, not the file's start
+    else if (tu < this.last - 1000 || (this.cur && tu - this.cur.timestamp > 3e6 && this.queue.length === 0 && !this.hasAhead(tu))) this.reset(tu);
     this.last = tu;
     for (let guard = 0; guard < 100000; guard++) {
       // take every decoded frame at or before tu; keep the newest as current
