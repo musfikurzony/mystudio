@@ -76,7 +76,7 @@ export function buildEnh(c, S, info, gateOK) {
   }
   n.body = bq('peaking', 170, .9); n.body.gain.value = S.body || 0;
   last.connect(n.body); last = n.body;
-  if (S.match && (S.mamt ?? 100) > 0) { const m = buildMatch(c, S.match, (S.mamt ?? 100) / 100); last.connect(m.first); last = m.last; }
+  if (S.match && !S.mOff && (S.mamt ?? 100) > 0) { const m = buildMatch(c, S.match, (S.mamt ?? 100) / 100); last.connect(m.first); last = m.last; }
   n.mud = bq('peaking', 320, 1.2); n.mud.gain.value = S.mud;
   n.pres = bq('peaking', 3500, 1.4); n.pres.gain.value = S.pres;
   n.air = bq('highshelf', 9000); n.air.gain.value = S.air;
@@ -124,8 +124,12 @@ export function scheduleClips(c, dest, from, to, when0, gateOK, { live = false }
       const vol = cl.vol ?? 1; if (vol <= 0) continue;
       const a = Math.max(cl.start, from), b = Math.min(cl.start + cl.dur, to); if (b <= a + 1e-3) continue;
       const u0 = a - cl.start, when = when0 + (a - from), len = b - a;
-      const src = c.createBufferSource(); src.buffer = m.buffer;
-      const g = c.createGain(); src.connect(g);
+      const g = c.createGain();
+      const ai = (cl.ai || 0) / 100, srcs = [];
+      if (ai > 0 && m.aiBuf) { // AI-cleaned copy mixed with the original by the clip's strength
+        const s1 = c.createBufferSource(); s1.buffer = m.aiBuf; const g1 = c.createGain(); g1.gain.value = ai; s1.connect(g1); g1.connect(g); srcs.push(s1);
+        if (ai < 1) { const s0 = c.createBufferSource(); s0.buffer = m.buffer; const g0 = c.createGain(); g0.gain.value = 1 - ai; s0.connect(g0); g0.connect(g); srcs.push(s0); }
+      } else { const s0 = c.createBufferSource(); s0.buffer = m.buffer; s0.connect(g); srcs.push(s0); }
       const fi = cl.fadeIn || 0, fo = cl.fadeOut || 0, D = cl.dur;
       const env = u => vol * Math.max(0, Math.min(1, fi > 0 ? u / fi : 1, fo > 0 ? (D - u) / fo : 1));
       g.gain.setValueAtTime(env(u0), when);
@@ -134,8 +138,8 @@ export function scheduleClips(c, dest, from, to, when0, gateOK, { live = false }
       let out = g;
       if (cl.enh) { const pm = st.p.media[cl.media] || {}; const e = buildEnh(c, cl.enh, pm, gateOK); g.connect(e.in); out = e.out; }
       out.connect(tg);
-      src.start(Math.max(when, live ? c.currentTime : 0), (cl.in || 0) + u0, len);
-      nodes.push(src);
+      const t0 = Math.max(when, live ? c.currentTime : 0);
+      for (const src of srcs) { src.start(t0, (cl.in || 0) + u0, len); nodes.push(src); }
     }
   }
   return { nodes, trackGains, stop() { for (const s of nodes) { try { s.stop(); } catch (e) { } } for (const g of Object.values(trackGains)) try { g.disconnect(); } catch (e) { } } };

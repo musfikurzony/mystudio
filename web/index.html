@@ -53,6 +53,11 @@
     <section class="tabp" id="tab-sound" hidden>
       <p class="hint" id="soundHint">একটা অডিও বা ভিডিও ক্লিপ নির্বাচন করে প্রিসেট দিন। কিছু নির্বাচন না থাকলে সব ক্লিপে লাগবে।</p>
       <button class="wide refjump" id="refJump">🎯 রেফারেন্স অডিও/ভিডিওর মতো করে মেলান</button>
+      <div class="sec ai"><b>🤖 AI নয়েজ রিমুভার</b>
+        <p class="hint">নিউরাল নেটওয়ার্ক দিয়ে ফ্যান, এসি, গাড়ি, হিস হিস শব্দ সরায়, কণ্ঠ রাখে। নিচে কতটা পরিষ্কার হবে ঠিক করুন। প্রথমবার কয়েক সেকেন্ড লাগে।</p>
+        <div class="airow"><input type="range" id="aiAmt" min="0" max="100" step="5" value="80"><span id="aiAmtV">৮০%</span></div>
+        <button class="wide" id="aiApply">AI দিয়ে নয়েজ পরিষ্কার করুন</button>
+      </div>
       <div class="grid2" id="enhPresets"></div>
       <button class="wide" id="enhOff">সাউন্ড উন্নতি বন্ধ করুন</button>
       <div class="sec ref" id="refSec"><b>রেফারেন্স ম্যাচ</b>
@@ -60,8 +65,14 @@
         <label class="wide filebtn"><input type="file" id="refIn" hidden>১. রেফারেন্স রেকর্ডিং দিন</label>
         <div class="hint" id="refInfo">কোনো রেফারেন্স দেওয়া হয়নি।</div>
         <button class="wide" id="refApply" disabled>২. আমার কণ্ঠ মেলান</button>
+        <div class="abrow" id="refAB" hidden>
+          <button id="refToggle">🔁 আসল কণ্ঠ শুনুন</button>
+          <button id="refPlay">▶ রেফারেন্স শুনুন</button>
+        </div>
+        <div class="abnow" id="refNow" hidden></div>
         <canvas id="refCurve" width="560" height="180" hidden></canvas>
         <div class="hint" id="refSum"></div>
+        <p class="hint" id="refHow" hidden>গ্রাফ পড়ার নিয়ম: বাম দিকে ভারী (নিচু) শব্দ, ডান দিকে উজ্জ্বল (উঁচু) শব্দ। রেখা মাঝের দাগের উপরে মানে ওই অংশ আপনার কণ্ঠে বাড়ানো হয়েছে, নিচে মানে কমানো হয়েছে। এটা শুধু আওয়াজের রঙ বদলায়, সুর বা লয় নয়।</p>
       </div>
     </section>
     <section class="tabp" id="tab-project" hidden>

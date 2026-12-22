@@ -10,6 +10,7 @@ import { FONTS, FX_NAMES, visualRect, fxRect, textLayout, activeAt, wmValid } fr
 import { learnWatermark } from './wmlearn.js';
 import { ltas, matchGains, drawCurve, describe } from './refmatch.js';
 import { ENH_PRESETS, ENH_CTL } from './audio.js';
+import { ensureAi } from './denoise.js';
 import { exportVideo, exportAudio, exportStill, saveBlob, capabilities } from './export.js';
 
 const $ = id => document.getElementById(id);
@@ -135,10 +136,23 @@ $('refJump').onclick = () => { $('refSec').scrollIntoView({ behavior: 'smooth', 
 $('enhOff').onclick = () => { const ts = soundTargets(); for (const c of ts) c.enh = null; commit('clips'); pv.refresh(); toast('সাউন্ড উন্নতি বন্ধ করা হয়েছে'); };
 
 // ---------- reference match ----------
+const bnum = n => String(n).replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[d]);
+let refBuf = null, refSrc = null; // the reference audio itself, kept only for this session
 function refPanel(c) {
   const r = st.p.ref; $('refInfo').textContent = r ? `রেফারেন্স: ${r.name}` : 'কোনো রেফারেন্স দেওয়া হয়নি।'; $('refApply').disabled = !r;
-  const m = c && c.enh && c.enh.match; $('refCurve').hidden = !m; $('refSum').textContent = m ? 'আপনার কণ্ঠে বসানো EQ: ' + describe(m) : '';
-  if (m) drawCurve($('refCurve'), m, (c.enh.mamt ?? 100) / 100);
+  const ts = soundTargets(), mc = c && c.enh && c.enh.match ? c : ts.find(x => x.enh && x.enh.match);
+  const m = mc && mc.enh.match;
+  $('refCurve').hidden = $('refHow').hidden = $('refAB').hidden = $('refNow').hidden = !m;
+  $('refSum').textContent = m ? 'আপনার কণ্ঠে বসানো EQ: ' + describe(m) : '';
+  if (m) {
+    drawCurve($('refCurve'), m, (mc.enh.mamt ?? 100) / 100);
+    const off = !!mc.enh.mOff;
+    $('refNow').textContent = off ? 'এখন শুনছেন: আসল কণ্ঠ (ম্যাচ বন্ধ)' : `এখন শুনছেন: রেফারেন্সের মতো মেলানো কণ্ঠ ✓ (${bnum(mc.enh.mamt ?? 100)}%)`;
+    $('refNow').classList.toggle('off', off);
+    $('refToggle').textContent = off ? '🔁 মেলানো কণ্ঠ শুনুন' : '🔁 আসল কণ্ঠ শুনুন';
+  }
+  $('refPlay').disabled = !refBuf; $('refPlay').title = refBuf ? '' : 'রেফারেন্স ফাইলটা আবার দিলে শোনা যাবে';
+  $('refPlay').textContent = refSrc ? '⏹ রেফারেন্স থামান' : '▶ রেফারেন্স শুনুন';
 }
 $('refIn').onchange = async e => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
@@ -146,25 +160,72 @@ $('refIn').onchange = async e => {
   const buf = await decodeAudio(file);
   const sp = buf && ltas(buf);
   if (!sp) return toast('এই ফাইল থেকে অডিও পড়া গেল না।');
+  refBuf = buf;
   st.p.ref = { name: file.name, f: sp.f.map(v => Math.round(v)), db: sp.db.map(v => Math.round(v * 10) / 10) };
   commit('all'); refPanel(); toast('রেফারেন্স মাপা হয়েছে। এবার "আমার কণ্ঠ মেলান" চাপুন।');
 };
+// One measurement per recording (not per piece), so split pieces of the same recording sound the same,
+// and pressing the button again gives exactly the same result.
+function mediaSpectrum(id, useAi) {
+  const m = st.media[id]; const buf = (useAi && m.aiBuf) || m.buffer; return ltas(buf);
+}
 $('refApply').onclick = () => {
   const r = st.p.ref; if (!r) return; const ts = soundTargets(); if (!ts.length) return toast('শব্দসহ কোনো ক্লিপ নেই।');
-  let done = 0;
+  const cache = {}; let done = 0, changed = 0;
   for (const c of ts) {
     const m = st.media[c.media]; if (!m || !m.buffer) continue;
-    const mine = ltas(m.buffer, c.in || 0, (c.in || 0) + c.dur); if (!mine) continue;
-    const base = c.enh || { ...ENH_PRESETS.natural.s };
+    const key = c.media + (c.ai > 0 ? ':ai' : '');
+    const mine = cache[key] || (cache[key] = mediaSpectrum(c.media, c.ai > 0)); if (!mine) continue;
+    const match = matchGains(r, mine), base = c.enh || { ...ENH_PRESETS.natural.s };
+    if (c.enh && c.enh.match && JSON.stringify(c.enh.match) === JSON.stringify(match) && !c.enh.mOff) { done++; continue; }
     // the match takes over the tone controls; noise, level, reverb and echo stay as they were
-    c.enh = { ...base, preset: 'custom', body: 0, mud: 0, pres: 0, air: 0, drive: base.drive || 0, match: matchGains(r, mine), mamt: 100 };
-    done++;
+    c.enh = { ...base, preset: 'custom', body: 0, mud: 0, pres: 0, air: 0, drive: base.drive || 0, match, mamt: base.mamt ?? 100, mOff: false };
+    done++; changed++;
   }
   if (!done) return toast('ক্লিপগুলো খুব ছোট বা নিঃশব্দ, মাপা গেল না।');
+  if (!changed) { refPanel(); return toast('আগেই মেলানো আছে, আবার চাপলে কিছু বদলায় না। তুলনা করতে "আসল কণ্ঠ শুনুন" চাপুন।', 6000); }
   commit('clips'); pv.refresh(); refPanel(ts[0]);
   $('refCurve').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  toast(`${String(done).replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[d])}টি ক্লিপে রেফারেন্সের আওয়াজের ভারসাম্য বসানো হয়েছে। ডানদিকে "রেফারেন্স ম্যাচ" স্লাইডারে মাত্রা কমবেশি করুন।`, 6000);
+  toast(`${bnum(changed)}টি ক্লিপে রেফারেন্সের আওয়াজের ভারসাম্য বসানো হয়েছে। "আসল কণ্ঠ শুনুন" চেপে আগে-পরে তুলনা করুন।`, 6000);
 };
+$('refToggle').onclick = () => {
+  const ts = soundTargets().filter(c => c.enh && c.enh.match); if (!ts.length) return;
+  const off = !ts[0].enh.mOff; for (const c of ts) c.enh.mOff = off;
+  commit('clips'); pv.refresh(); refPanel(ts[0]);
+};
+function stopRef() { if (refSrc) { try { refSrc.stop(); } catch (e) { } refSrc = null; } refPanel(); }
+$('refPlay').onclick = () => {
+  if (refSrc) return stopRef(); if (!refBuf) return;
+  if (pv.isPlaying()) pv.pause();
+  const c = audioCtx(); c.resume(); refSrc = c.createBufferSource(); refSrc.buffer = refBuf;
+  const g = c.createGain(); g.gain.value = .8; refSrc.connect(g); g.connect(c.destination);
+  refSrc.onended = () => { refSrc = null; refPanel(); }; refSrc.start(); refPanel();
+};
+
+// ---------- AI noise removal ----------
+$('aiAmt').oninput = () => { $('aiAmtV').textContent = bnum($('aiAmt').value) + '%'; };
+let aiBusy = false;
+async function runAi(clips, amt) {
+  if (aiBusy) return; aiBusy = true;
+  try {
+    const ids = [...new Set(clips.map(c => c.media))];
+    for (let i = 0; i < ids.length; i++) {
+      const nm = st.p.media[ids[i]]?.name || '';
+      toast(`AI নয়েজ পরিষ্কার হচ্ছে… ${nm}`, 120000);
+      await ensureAi(ids[i], f => toast(`AI নয়েজ পরিষ্কার হচ্ছে… ${bnum(Math.round(f * 100))}%`, 120000));
+    }
+    for (const c of clips) c.ai = amt;
+    commit('clips'); pv.refresh(); renderInspector(true);
+    toast(amt > 0 ? `${bnum(clips.length)}টি ক্লিপে AI নয়েজ রিমুভার ${bnum(amt)}% লাগানো হয়েছে। ক্লিপ নির্বাচন করে ডানদিকে মাত্রা বদলাতে পারবেন।` : 'AI নয়েজ রিমুভার বন্ধ করা হয়েছে', 6000);
+  } catch (e) { console.error(e); toast('AI নয়েজ রিমুভার চালানো গেল না।'); }
+  finally { aiBusy = false; }
+}
+async function aiPrep(id) {
+  try { await ensureAi(id, f => toast(`AI নয়েজ পরিষ্কার হচ্ছে… ${bnum(Math.round(f * 100))}%`, 120000)); toast('AI নয়েজ পরিষ্কার তৈরি'); pv.refresh(); }
+  catch (e) { console.error(e); toast('AI নয়েজ রিমুভার চালানো গেল না।'); }
+}
+$('bPlay').addEventListener('click', () => { if (refSrc) stopRef(); }, true);
+$('aiApply').onclick = () => { const ts = soundTargets(); if (!ts.length) return toast('শব্দসহ কোনো ক্লিপ নেই।'); runAi(ts, +$('aiAmt').value); };
 
 // ---------- tabs ----------
 document.querySelector('.tabs').addEventListener('click', e => {
@@ -273,6 +334,7 @@ function renderInspector(force) {
     if (st.media[c.media]?.buffer) {
       fields.push({ t: 'range', l: 'ভলিউম', min: 0, max: 2, step: .01, ...P('vol', 1), fmt: v => Math.round(v * 100), u: '%' });
       if (kind === 'video') fields.push({ t: 'btns', b: [['অডিও আলাদা ট্র্যাকে নিন', () => detachAudio(c)]] });
+      fields.push({ t: 'range', l: 'AI নয়েজ রিমুভার', min: 0, max: 100, step: 5, u: '%', get: () => c.ai || 0, set: v => { c.ai = v; if (v > 0 && !st.media[c.media].aiBuf) aiPrep(c.media); } });
       fields.push({ t: 'head', l: 'সাউন্ড উন্নতি' },
         { t: 'sel', l: 'প্রিসেট', o: [['', 'বন্ধ'], ...Object.entries(ENH_PRESETS).map(([k, p]) => [k, p.n]), ['custom', 'নিজের মতো']], get: () => c.enh ? (c.enh.preset || 'custom') : '', set: v => { c.enh = v === '' ? null : v === 'custom' ? { ...(c.enh || ENH_PRESETS.masjid.s), preset: 'custom' } : { preset: v, ...ENH_PRESETS[v].s }; } });
       if (c.enh) for (const k of ENH_CTL) if (!k.only || c.enh[k.only]) fields.push({ t: 'range', l: k.l, min: k.min, max: k.max, step: k.step, u: k.u, get: () => c.enh[k.k] ?? 0, set: v => { c.enh[k.k] = v; c.enh.preset = 'custom'; } });
@@ -514,6 +576,8 @@ document.addEventListener('pointerdown', () => { try { audioCtx().resume(); } ca
     if (Object.keys(saved.media || {}).length) {
       toast('আগের প্রজেক্ট খোলা হচ্ছে…', 60000);
       const missing = await restoreMedia();
+      const aiIds = new Set(); for (const tr of st.p.tracks) for (const c of tr.clips) if (c.ai > 0 && st.media[c.media]?.buffer) aiIds.add(c.media);
+      for (const id of aiIds) await ensureAi(id).catch(e => console.error(e));
       toast(missing.length ? `কিছু ফাইল পাওয়া যায়নি: ${missing.join(', ')}` : 'আগের প্রজেক্ট খোলা হয়েছে');
     }
   }
