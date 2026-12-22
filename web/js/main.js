@@ -11,6 +11,7 @@ import { learnWatermark } from './wmlearn.js';
 import { ltas, matchGains, drawCurve, describe } from './refmatch.js';
 import { ENH_PRESETS, ENH_CTL } from './audio.js';
 import { ensureAi } from './denoise.js';
+import { parseLocal, askClaude, SURA_BN } from './command.js';
 import { loadIndex, loadSurah, envelope, speechSegments, align, wrap, letters, arDigits, bnDigits, TAAWWUDH, TAAWWUDH_BN } from './ayah.js';
 import { TRANS, TRANS_ICON, prevTouching } from './trans.js';
 import { exportVideo, exportAudio, exportStill, saveBlob, capabilities } from './export.js';
@@ -341,6 +342,103 @@ $('silGo').onclick = () => {
   const auto = st.p.tracks.some(t => t.clips.some(c => c.auto));
   $('silInfo').textContent = `মোট ${bnum(Math.round(r * 10) / 10)} সেকেন্ড বিরতি বাদ গেছে।` + (auto ? ' আয়াতের লেখা আগে বসানো থাকলে "শুনে সময় মিলিয়ে বসান" আবার চাপুন।' : '') + ' পছন্দ না হলে "আগের মতো" চাপুন।';
 };
+
+// ---------- AI command box ----------
+// cut [a,b] out of every track and close the gap
+function removeRange(a, b) {
+  const D = b - a; if (D <= 0) return 0;
+  for (const tr of st.p.tracks) {
+    const next = [];
+    for (const c of tr.clips) {
+      const s = c.start, e = c.start + c.dur, sp = c.speed || 1;
+      if (e <= a + 1e-6) { next.push(c); continue; }
+      if (s >= b - 1e-6) { c.start -= D; next.push(c); continue; }
+      if (s < a) { const L = { ...c, dur: a - s }; if (e > b) { const R = { ...c, id: uid(), start: a, dur: e - b }; if (R.in !== undefined) R.in = (c.in || 0) + (b - s) * sp; delete R.tr; next.push(L, R); } else next.push(L); continue; }
+      if (e > b) { const R = { ...c, start: a, dur: e - b }; if (R.in !== undefined) R.in = (c.in || 0) + (b - s) * sp; delete R.tr; next.push(R); }
+    }
+    tr.clips = next.filter(c => c.dur > .05);
+  }
+  return D;
+}
+const ASPECT = { '9:16': [1080, 1920], '16:9': [1920, 1080], '1:1': [1080, 1080], '4:5': [1080, 1350] };
+const avClips = () => { const f = st.sel && findClip(st.sel); if (f && f.clip.in !== undefined) return [f.clip]; return st.p.tracks.filter(t => t.kind === 'video' || t.kind === 'audio').flatMap(t => t.clips).filter(c => c.in !== undefined); };
+const vidClips = () => { const f = st.sel && findClip(st.sel); if (f && f.track.kind === 'video') return [f.clip]; return st.p.tracks.filter(t => t.kind === 'video').flatMap(t => t.clips); };
+const sec = x => bnum(Math.round(x * 10) / 10);
+let lastSura = null;
+async function runOp(name, a = {}) {
+  const dur = projectDuration();
+  switch (name) {
+    case 'cut': { const s = Math.max(0, +a.start || 0), e = Math.min(dur, +a.end); if (!(e > s)) return 'কাটার মতো অংশ নেই'; removeRange(s, e); return `${sec(s)}–${sec(e)} সেকেন্ড কেটে বাদ দেওয়া হয়েছে`; }
+    case 'keep': { const s = Math.max(0, +a.start || 0), e = Math.min(dur, +a.end); if (!(e > s)) return 'রাখার মতো অংশ নেই'; removeRange(e, dur); removeRange(0, s); return `শুধু ${sec(s)}–${sec(e)} সেকেন্ড রাখা হয়েছে`; }
+    case 'speed': { const v = Math.max(.25, Math.min(4, +a.factor || 1)); const cs = avClips(); if (!cs.length) return 'গতি বদলানোর মতো ক্লিপ নেই';
+      // keep clips back to back: shift what follows each clip by its change in length
+      for (const tr of st.p.tracks) { const own = tr.clips.filter(c => cs.includes(c)).sort((x, y) => x.start - y.start); let shift = 0;
+        for (const c of [...tr.clips].sort((x, y) => x.start - y.start)) { c.start += shift; if (own.includes(c)) { const old = c.speed || 1, nd = c.dur * old / v; shift += nd - c.dur; c.dur = nd; if (v === 1) delete c.speed; else c.speed = v; } } }
+      return `গতি ${bnum(v)}× করা হয়েছে`; }
+    case 'aspect': { const r = ASPECT[a.ratio]; if (!r) return 'এই মাপ চিনতে পারিনি'; st.p.w = r[0]; st.p.h = r[1]; if (a.ratio !== '16:9') for (const c of st.p.tracks.filter(t => t.kind === 'video').flatMap(t => t.clips)) c.fit = 'cover'; pv.resize(); return `ভিডিওর মাপ ${a.ratio.replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[d])} করা হয়েছে`; }
+    case 'title': { const y = a.position === 'top' ? .14 : a.position === 'bottom' ? .84 : .5, ar = /[\u0600-\u06FF]/.test(a.text);
+      const c = { ...baseText(), text: String(a.text || '').slice(0, 300), start: Math.max(0, +a.start || 0), dur: Math.max(.5, +a.duration || 5), y, font: ar ? 'Amiri Quran' : 'Kalpurush', size: 52, shadow: true };
+      placeOnFreeTrack('text', c); return `লেখা যোগ হয়েছে: "${c.text}"`; }
+    case 'sound': { const ts = soundTargets(); if (!ts.length) return 'শব্দসহ কোনো ক্লিপ নেই';
+      if (a.preset === 'off') { for (const c of ts) delete c.enh; return 'সাউন্ড ইফেক্ট সরানো হয়েছে'; }
+      const P = ENH_PRESETS[a.preset]; if (!P) return 'এই সাউন্ড প্রিসেট নেই';
+      for (const c of ts) { const keep = c.enh && c.enh.match ? { match: c.enh.match, mamt: c.enh.mamt } : {}; c.enh = { preset: a.preset, ...P.s, ...keep }; }
+      return `"${P.n}" সাউন্ড লাগানো হয়েছে`; }
+    case 'look': { const cs = vidClips(); if (!cs.length) return 'রঙ বদলানোর মতো ভিডিও নেই';
+      for (const c of cs) { if (a.name) { if (a.name === 'none') delete c.look; else if (LOOKS[a.name]) c.look = a.name; }
+        for (const [k, f] of [['brightness', 'bri'], ['contrast', 'con'], ['saturation', 'sat'], ['warmth', 'warm']]) if (a[k] !== undefined) c[f] = Math.max(-100, Math.min(100, (c[f] || 0) + +a[k])); }
+      return a.name && LOOKS[a.name] ? `"${LOOKS[a.name].l}" লুক দেওয়া হয়েছে` : 'রঙ বদলানো হয়েছে'; }
+    case 'denoise': { const cs = soundTargets(); if (!cs.length) return 'শব্দসহ কোনো ক্লিপ নেই'; await runAi(cs, Math.max(0, Math.min(100, a.amount ?? 80))); return 'AI দিয়ে নয়েজ পরিষ্কার করা হয়েছে'; }
+    case 'pauses': { const cs = avClips(); if (!cs.length) return 'অডিও ক্লিপ নেই'; const c = cs[0], f = findClip(c.id); const r = trimPauses(c, f.track, a.min_gap ?? 1, a.keep ?? .5); return r ? `${sec(r)} সেকেন্ড বিরতি বাদ গেছে` : 'লম্বা কোনো বিরতি পাওয়া যায়নি'; }
+    case 'transition': { if (!TRANS[a.type]) a.type = 'fade'; const old = st.sel; st.sel = null; const ts = trTargets(); st.sel = old; if (!ts.length) return 'দুটো ক্লিপের মাঝে কোনো কাট নেই, তাই ট্রানজিশন বসেনি';
+      for (const c of ts) c.tr = { type: a.type, d: Math.max(.2, Math.min(3, a.seconds || .8)) }; return `${bnum(ts.length)}টি জায়গায় "${TRANS[a.type]}" ট্রানজিশন`; }
+    case 'volume': { const v = Math.max(0, Math.min(2, (+a.percent || 100) / 100)); const cs = st.p.tracks.filter(t => t.kind === 'video' || t.kind === 'audio').flatMap(t => t.clips); for (const c of cs) c.vol = v; return `ভলিউম ${bnum(Math.round(v * 100))}%`; }
+    case 'fade': { const vs = st.p.tracks.flatMap(t => t.clips.map(c => [t, c])).filter(([t]) => t.kind !== 'fx'); if (!vs.length) return 'কিছু নেই';
+      const first = Math.min(...vs.map(([, c]) => c.start)), last = Math.max(...vs.map(([, c]) => c.start + c.dur));
+      for (const [t, c] of vs) { if ((t.kind === 'video' || t.kind === 'audio') && a.in && Math.abs(c.start - first) < .05) c.fadeIn = Math.min(c.dur / 2, a.in); if ((t.kind === 'video' || t.kind === 'audio') && a.out && Math.abs(c.start + c.dur - last) < .05) c.fadeOut = Math.min(c.dur / 2, a.out); }
+      return 'শুরু/শেষে ধীরে আসা-যাওয়া (ফেড) দেওয়া হয়েছে'; }
+    case 'ayat': { if (!a.sura) return 'কোন সূরা বুঝতে পারিনি। লিখুন যেমন "সূরা নাস আয়াত বসাও" বা "সূরা ২৩ আয়াত ৮৬ থেকে ৯২"।'; const sura = Math.max(1, Math.min(114, Math.round(a.sura || 1))); lastSura = sura; const ix = await loadIndex(); const v = ix[sura - 1].v;
+      const r = await autoAyat({ sura, from: Math.max(1, a.from || 1), to: Math.min(v, a.to || v), taw: !!a.taawwudh, bas: a.basmala !== false && (a.from || 1) === 1, bn: true });
+      return `সূরা ${SURA_BN[sura - 1][0]}: ${bnum(r.n)}টি অংশের লেখা বসানো হয়েছে`; }
+    case 'mute_video': { let n = 0; for (const t of st.p.tracks) if (t.kind === 'video') for (const c of t.clips) { c.vol = 0; n++; } return `${bnum(n)}টি ভিডিও ক্লিপের শব্দ বন্ধ`; }
+    case 'undo': { undo(); return 'আগের অবস্থায় ফেরানো হয়েছে'; }
+  }
+  return 'এই কাজটা এখনো পারি না';
+}
+const AI_EXAMPLES = ['প্রথম ৫ সেকেন্ড কাটো', '৯:১৬ রিলস বানাও', 'মসজিদের মতো সাউন্ড', 'নয়েজ পরিষ্কার করো', 'সূরা নাস আয়াত বসাও', '"সূরা আল-মুমিনূন" শিরোনাম দাও', 'সিনেমাটিক লুক', 'লম্বা বিরতি ছোট করো', 'শুরু ও শেষে ফেড দাও', '১.৫x দ্রুত'];
+$('aiChips').innerHTML = AI_EXAMPLES.map(x => `<button>${x}</button>`).join('');
+$('aiChips').onclick = e => { const b = e.target.closest('button'); if (b) { $('aiCmd').value = b.textContent; $('aiCmd').focus(); } };
+let sampleP = null; const getSample = () => sampleP || (sampleP = (window.claude?.use ? window.claude.use('sample').catch(() => null) : Promise.resolve(null)));
+function aiLog(cls, text) { const l = $('aiLog'); l.hidden = false; const d = document.createElement('div'); d.className = cls; d.textContent = text; l.appendChild(d); l.scrollTop = l.scrollHeight; return d; }
+export async function aiCommand(text) {
+  text = text.trim(); if (!text) return [];
+  const ctx = { duration: projectDuration(), w: st.p.w, h: st.p.h, t: st.t, clips: st.p.tracks.reduce((n, t) => n + t.clips.length, 0), surahs: ayIdx || await loadIndex().catch(() => []), lastSura, selected: (() => { const f = st.sel && findClip(st.sel); return f ? `${f.track.name} ${sec(f.clip.start)}–${sec(f.clip.start + f.clip.dur)} s` : ''; })() };
+  aiLog('q', '› ' + text);
+  const done = [], run = async (n, a) => { const r = await runOp(n, a); done.push(r); aiLog('ok', '✓ ' + r); return r; };
+  const local = parseLocal(text, ctx);
+  const keepSel = /এই ক্লিপ|নির্বাচিত|সিলেক্ট|selected|this clip/i.test(text), sel0 = st.sel; if (!keepSel) st.sel = null;
+  if (!keepSel) ctx.selected = '';
+  const sample = await Promise.race([getSample(), new Promise(r => setTimeout(() => r(null), 4000))]);
+  const runLocal = async () => { if (local.length) { for (const [n, a] of local) await run(n, a); } else aiLog('no', 'বুঝতে পারিনি। উদাহরণগুলোর মতো করে লিখুন, যেমন "১০ থেকে ২০ সেকেন্ড কাটো"।'); };
+  try {
+    if (sample) {
+      const live = aiLog('', 'ভাবছি…');
+      try {
+        const ans = await askClaude(sample, text, ctx, run, t => { live.textContent = t; });
+        live.remove(); aiLog('', ans || (done.length ? '' : 'কিছু বদলানো হয়নি।'));
+      } catch (e) {
+        console.warn(e); live.remove();
+        if (done.length) aiLog('no', 'Claude মাঝপথে থেমে গেছে; উপরের কাজগুলো হয়েছে।');
+        else { if (e && e.code === 'not_granted') aiLog('no', 'Claude-এর অনুমতি দেওয়া হয়নি; নিজস্ব পদ্ধতিতে চেষ্টা করছি।'); await runLocal(); }
+      }
+    } else await runLocal();
+  } catch (e) { console.warn(e); aiLog('no', 'কাজটা শেষ করা গেল না।'); }
+  if (!keepSel) st.sel = sel0 && findClip(sel0) ? sel0 : null;
+  if (done.length) { commit('all'); pv.refresh(); renderInspector(true); }
+  return done;
+}
+$('aiSend').onclick = async () => { const v = $('aiCmd').value; if (!v.trim()) return; $('aiSend').disabled = true; try { await aiCommand(v); $('aiCmd').value = ''; } finally { $('aiSend').disabled = false; } };
+$('aiCmd').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); $('aiSend').onclick(); } });
 
 // ---------- transitions ----------
 $('trPresets').innerHTML = Object.entries(TRANS).map(([k, n]) => `<button class="trbtn" data-k="${k}"><i>${TRANS_ICON[k]}</i>${n}</button>`).join('');
@@ -779,4 +877,4 @@ addEventListener('resize', () => drawOverlay());
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !/claude|anthropic/.test(location.hostname) && !(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform())) {
   navigator.serviceWorker.register('sw.js').catch(() => { });
 }
-window.__app = { trimPauses, autoAyat, st, importFiles, exportVideo, exportAudio, splitSel, deleteSel, commit, pv, findClip };
+window.__app = { aiCommand, trimPauses, autoAyat, st, importFiles, exportVideo, exportAudio, splitSel, deleteSel, commit, pv, findClip };
