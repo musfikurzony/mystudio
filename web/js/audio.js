@@ -1,6 +1,7 @@
 // Audio: recitation enhancement chain, loudness, preview scheduling and offline mixing.
 import { st } from './state.js';
-import { audioTrFades } from './trans.js';
+import { audioTrFades, prevTouching } from './trans.js';
+import { buildAfx, afxActive } from './fxchain.js';
 
 export const ENH_PRESETS = {
   natural: { n: 'প্রাকৃতিক', s: { gate: 20, hp: 70, body: 0, mud: -1.5, pres: 1.5, air: 1, comp: 30, drive: 0, rev: 18, size: 1.6, pre: 20, echo: 0, etime: 300 } },
@@ -114,14 +115,31 @@ export function buildEnh(c, S, info, gateOK) {
 }
 export const enhTail = S => S ? Math.max(S.rev > 0 ? S.size + .1 : 0, S.echo > 0 ? S.etime / 1000 * 8 : 0) : 0;
 
+// audio crossfades: an audio clip with c.xf overlaps the clip touching it on its left by c.xf seconds
+// (each side plays on into the other, as far as its source allows)
+export function xfadeExt(tr) {
+  const ex = new Map(); if (tr.kind !== 'audio') return ex;
+  for (const c of tr.clips) {
+    if (!(c.xf > 0)) continue; const p = prevTouching(tr, c); if (!p) continue;
+    const mp = st.p.media[p.media], spP = p.speed || 1, spC = c.speed || 1;
+    const half = Math.min(c.xf / 2, c.dur / 2, p.dur / 2);
+    const pre = Math.min(half, (c.in || 0) / spC), post = mp ? Math.min(half, Math.max(0, (mp.duration - (p.in || 0) - p.dur * spP) / spP)) : 0;
+    const a = ex.get(c.id) || { pre: 0, post: 0, fi: 0, fo: 0 }, b = ex.get(p.id) || { pre: 0, post: 0, fi: 0, fo: 0 };
+    a.pre = pre; a.fi = pre + half; b.post = post; b.fo = post + half; ex.set(c.id, a); ex.set(p.id, b);
+  }
+  return ex;
+}
 // Schedule every audible clip between timeline times [from, to) into dest. Returns a handle to stop.
-export function scheduleClips(c, dest, from, to, when0, gateOK, { live = false } = {}) {
+export function scheduleClips(c, dest, from, to, when0, gateOK, { live = false, solo = null } = {}) {
   const nodes = [], trackGains = {};
   for (const tr of st.p.tracks) {
     if (tr.kind !== 'audio' && tr.kind !== 'video') continue;
-    const tg = c.createGain(); tg.gain.value = tr.muted ? 0 : tr.vol; tg.connect(dest); trackGains[tr.id] = tg;
-    const tf = audioTrFades(tr);
-    for (const cl of tr.clips) {
+    if (solo && tr.id !== solo) continue;
+    const tg = c.createGain(); tg.gain.value = (tr.muted && !solo) ? 0 : tr.vol; tg.connect(dest); trackGains[tr.id] = tg;
+    const tf = audioTrFades(tr), xe = xfadeExt(tr);
+    for (const cl0 of tr.clips) {
+      const e0 = xe.get(cl0.id), sp0 = cl0.speed || 1;
+      const cl = e0 ? { ...cl0, start: cl0.start - e0.pre, dur: cl0.dur + e0.pre + e0.post, in: (cl0.in || 0) - e0.pre * sp0, fadeIn: Math.max(cl0.fadeIn || 0, e0.fi), fadeOut: Math.max(cl0.fadeOut || 0, e0.fo) } : cl0;
       const m = st.media[cl.media]; if (!m || !m.buffer) continue;
       const vol = cl.vol ?? 1; if (vol <= 0) continue;
       const a = Math.max(cl.start, from), b = Math.min(cl.start + cl.dur, to); if (b <= a + 1e-3) continue;
@@ -139,6 +157,7 @@ export function scheduleClips(c, dest, from, to, when0, gateOK, { live = false }
       if (fo > 0) { const s = D - fo - u0; if (s > 0) g.gain.setValueAtTime(env(D - fo), when + s); g.gain.linearRampToValueAtTime(0, when + (D - u0)); }
       let out = g;
       if (cl.enh) { const pm = st.p.media[cl.media] || {}; const e = buildEnh(c, cl.enh, pm, gateOK); g.connect(e.in); out = e.out; }
+      if (afxActive(cl.afx)) { const fx = buildAfx(c, cl.afx, out, gateOK); out = fx.out; for (const o of fx.osc) nodes.push(o); }
       out.connect(tg);
       const t0 = Math.max(when, live ? c.currentTime : 0);
       const sp = cl.speed || 1;
@@ -151,13 +170,13 @@ export function scheduleClips(c, dest, from, to, when0, gateOK, { live = false }
 export function limiter(c) { const l = c.createDynamicsCompressor(); l.threshold.value = -1.5; l.knee.value = 0; l.ratio.value = 20; l.attack.value = .002; l.release.value = .08; return l; }
 
 // Offline mix of the whole timeline segment. target: LUFS or null.
-export async function mixOffline(from, to, { sr = 48000, target = null, onProgress } = {}) {
+export async function mixOffline(from, to, { sr = 48000, target = null, onProgress, solo = null } = {}) {
   const render = async (gain, lim = true) => {
     const len = Math.max(1, Math.ceil((to - from) * sr)), c = new OfflineAudioContext(2, len, sr);
     const ok = await prepareCtx(c);
     const mg = c.createGain(); mg.gain.value = gain;
     if (lim) { const l = limiter(c); mg.connect(l); l.connect(c.destination); } else mg.connect(c.destination);
-    scheduleClips(c, mg, from, to, 0, ok);
+    scheduleClips(c, mg, from, to, 0, ok, { solo });
     return c.startRendering();
   };
   let r;

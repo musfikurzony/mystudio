@@ -24,7 +24,7 @@ svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-l
 .tbtn input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
 
 #panel{grid-area:panel;border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;overflow:hidden}
-.tabs{display:flex;overflow-x:auto;border-bottom:1px solid var(--line);flex:none}
+.tabs{display:flex;flex-wrap:wrap;border-bottom:1px solid var(--line);flex:none}
 .tabs button{flex:1 0 auto;background:none;border:0;padding:10px 7px;font-size:14.5px;min-height:44px;color:var(--mute);border-bottom:2px solid transparent}
 .tabs button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--acc)}
 .tabp{padding:12px;overflow:auto;flex:1}
@@ -181,3 +181,17 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
 .aichips button{flex:none;font-size:12.5px;padding:4px 9px;border-radius:99px;border:1px solid var(--line);background:none;color:var(--mute);white-space:nowrap}
 .ailog{margin-top:8px;font-size:13px;line-height:1.55;max-height:150px;overflow:auto;color:var(--ink);white-space:pre-wrap}
 .ailog .q{color:var(--mute)}.ailog .ok{color:#5eead4}.ailog .no{color:#fca5a5}
+
+.selbar{flex:none;display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 12px;background:rgba(242,193,78,.12);border-top:1px solid var(--acc2)}
+.selbar .selinfo{font-size:13.5px;color:var(--acc2);margin-right:4px}
+.selbar button{background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;padding:5px 10px;font-size:13.5px}
+.selbar button:hover{border-color:var(--acc2)}.selbar .x{margin-left:auto}
+.tl-range{position:absolute;top:26px;bottom:0;background:rgba(242,193,78,.16);border-left:2px solid var(--acc2);border-right:2px solid var(--acc2);pointer-events:none;z-index:3}
+.exa{display:contents}
+.afx{border:1px solid var(--line);border-radius:10px;padding:6px 10px;margin:6px 0}
+#anaOut .stats{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:10px 0}
+#anaOut .stats div{background:var(--panel2);border-radius:8px;padding:6px 8px;font-size:13px}#anaOut .stats b{display:block;font-size:16px}
+#anaOut canvas{width:100%;border-radius:8px;background:#0b0910;display:block;margin:6px 0}
+#anaOut h4{margin:10px 0 2px;font-size:14px}#anaOut .lst{font-size:13px;max-height:120px;overflow:auto}
+#anaOut .lst button{background:none;border:0;color:var(--acc);padding:2px 4px;text-decoration:underline}
+.clip .xfb{position:absolute;left:-9px;top:2px;width:18px;height:18px;border-radius:50%;background:var(--acc2);color:#000;font-size:11px;display:grid;place-items:center;z-index:2;font-style:normal}

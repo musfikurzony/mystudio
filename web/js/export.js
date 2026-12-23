@@ -3,6 +3,7 @@ import { st, projectDuration } from './state.js';
 import { drawFrame, activeAt } from './render.js';
 import { clipWindow, srcTime } from './trans.js';
 import { mixOffline, toWav, toMp3 } from './audio.js';
+import { toFlac } from './dsp.js';
 import { CodecSource, SeekSource } from './framesrc.js';
 
 
@@ -33,12 +34,39 @@ export async function capabilities() {
 
 function check(signal) { if (signal && signal.aborted) throw new Error('cancel'); }
 
-export async function exportAudio(fmt, { target, onProgress, signal }) {
-  const end = projectDuration();
-  const buf = await mixOffline(0, end, { target, onProgress: p => onProgress(p * .6) });
+// which compressed audio formats this browser can write
+export async function audioFormats() {
+  const E = window.AudioEncoder, ok = async cfg => { try { return !!(E && (await E.isConfigSupported(cfg)).supported); } catch (e) { return false; } };
+  return { webm: !!window.WebMMuxer && await ok({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2, bitrate: 160000 }), m4a: !!window.Mp4Muxer && await ok({ codec: 'mp4a.40.2', sampleRate: 48000, numberOfChannels: 2, bitrate: 192000 }) };
+}
+async function encodeCompressed(buf, fmt, kbps, onp, signal) {
+  const sr = 48000, isWebm = fmt === 'webm', cfg = { codec: isWebm ? 'opus' : 'mp4a.40.2', sampleRate: sr, numberOfChannels: 2, bitrate: kbps * 1000 };
+  let mux, tgt;
+  if (isWebm) { const W = window.WebMMuxer; tgt = new W.ArrayBufferTarget(); mux = new W.Muxer({ target: tgt, audio: { codec: 'A_OPUS', sampleRate: sr, numberOfChannels: 2 }, firstTimestampBehavior: 'offset' }); }
+  else { const M = window.Mp4Muxer; tgt = new M.ArrayBufferTarget(); mux = new M.Muxer({ target: tgt, fastStart: 'in-memory', firstTimestampBehavior: 'offset', audio: { codec: 'aac', sampleRate: sr, numberOfChannels: 2 } }); }
+  let err = null; const enc = new AudioEncoder({ output: (ch, meta) => mux.addAudioChunk(ch, meta), error: e => err = e }); enc.configure(cfg);
+  const L = buf.getChannelData(0), R = buf.numberOfChannels > 1 ? buf.getChannelData(1) : L, N = buf.length, F = 4800;
+  for (let i = 0; i < N; i += F) {
+    check(signal); if (err) throw err;
+    const k = Math.min(F, N - i), d = new Float32Array(k * 2); d.set(L.subarray(i, i + k), 0); d.set(R.subarray(i, i + k), k);
+    const ad = new AudioData({ format: 'f32-planar', sampleRate: sr, numberOfFrames: k, numberOfChannels: 2, timestamp: Math.round(i / sr * 1e6), data: d });
+    enc.encode(ad); ad.close();
+    if (enc.encodeQueueSize > 40) await new Promise(r => setTimeout(r, 5));
+    if ((i / F) % 50 === 0) onp && onp(i / N);
+  }
+  await enc.flush(); enc.close(); if (err) throw err; mux.finalize();
+  return new Blob([tgt.buffer], { type: isWebm ? 'audio/webm' : 'audio/mp4' });
+}
+// fmt: wav | mp3 | flac | webm | m4a. from/to: part of the timeline. solo: one track id. bits: 16/24. kbps: lossy bitrate
+export async function exportAudio(fmt, { target, onProgress = () => { }, signal, from = 0, to = null, solo = null, bits = 24, kbps = 256 } = {}) {
+  const end = to ?? projectDuration();
+  const buf = await mixOffline(from, end, { target, solo, onProgress: p => onProgress(p * .6) });
   check(signal);
-  if (fmt === 'wav') return { blob: toWav(buf, 24), ext: 'wav' };
-  const blob = await toMp3(buf, 256, p => onProgress(.6 + p * .4), signal);
+  const rest = p => onProgress(.6 + p * .4);
+  if (fmt === 'wav') return { blob: toWav(buf, bits === 16 ? 16 : 24), ext: 'wav' };
+  if (fmt === 'flac') return { blob: await toFlac(buf, bits === 16 ? 16 : 24, rest), ext: 'flac' };
+  if (fmt === 'webm' || fmt === 'm4a') return { blob: await encodeCompressed(buf, fmt, kbps, rest, signal), ext: fmt };
+  const blob = await toMp3(buf, kbps, rest, signal);
   return { blob, ext: 'mp3' };
 }
 

@@ -62,6 +62,7 @@ export function render() {
   }).join('');
   for (const cv of rowsEl.querySelectorAll('canvas.wf')) drawWave(cv);
   drawRuler(); setPlayhead(st.t);
+  if (st.range) setRange(st.range.a, st.range.b);
 }
 
 function clipHTML(tr, c) {
@@ -75,9 +76,10 @@ function clipHTML(tr, c) {
     if (rt && rt.peaks && (tr.kind === 'audio' || (c.vol ?? 1) > 0)) body = `<canvas class="wf" data-clip="${c.id}" width="${Math.min(4000, Math.ceil(w))}" height="${tr.kind === 'audio' ? 34 : 16}"></canvas>`;
   }
   const fades = (c.fadeIn ? `<i class="fi" style="width:${Math.min(w, c.fadeIn * st.pps)}px"></i>` : '') + (c.fadeOut ? `<i class="fo" style="width:${Math.min(w, c.fadeOut * st.pps)}px"></i>` : '');
+  const xfb = tr.kind === 'audio' && c.xf > 0 && prevTouching(tr, c) ? `<i class="xfb" title="ক্রসফেড">⤫</i>` : '';
   const trb = tr.kind === 'video' && c.tr && TRANS[c.tr.type] && prevTouching(tr, c) ? `<i class="trb" title="${TRANS[c.tr.type]}">${TRANS_ICON[c.tr.type]}</i>` : '';
   return `<div class="clip k-${tr.kind}${sel}" data-clip="${c.id}" style="left:${left}px;width:${w}px;${style}" title="${label}">
-    ${trb}${body}${fades}<span class="lbl">${label}</span><b class="h l" data-h="l"></b><b class="h r" data-h="r"></b></div>`;
+    ${trb}${xfb}${body}${fades}<span class="lbl">${label}</span><b class="h l" data-h="l"></b><b class="h r" data-h="r"></b></div>`;
 }
 
 function drawWave(cv) {
@@ -107,6 +109,15 @@ function drawRuler() {
   }
 }
 
+// time selection band
+export function setRange(a, b) {
+  if (a == null || b - a < .02) st.range = null; else st.range = { a: Math.max(0, a), b };
+  let el = inner && inner.querySelector('.tl-range');
+  if (!st.range) { if (el) el.remove(); cb.range && cb.range(null); return; }
+  if (!el) { el = document.createElement('div'); el.className = 'tl-range'; inner.appendChild(el); }
+  el.style.left = (HEAD + st.range.a * st.pps) + 'px'; el.style.width = Math.max(2, (st.range.b - st.range.a) * st.pps) + 'px';
+  cb.range && cb.range(st.range);
+}
 export function setPlayhead(t) {
   if (!playhead) return;
   playhead.style.transform = `translateX(${HEAD + t * st.pps}px)`;
@@ -139,7 +150,19 @@ function snap(v, pts) { const tol = 8 / st.pps; let best = v, d = tol; for (cons
 function onDown(e) {
   const clipEl = e.target.closest('.clip');
   if (!clipEl) {
-    if (e.target.closest('.tl-lane')) { st.sel = null; st.selTrack = null; emit('select'); cb.seek(xToT(e.clientX)); rowsEl.querySelectorAll('.clip.sel').forEach(x => x.classList.remove('sel')); }
+    if (e.target.closest('.tl-lane')) {
+      // click: move the playhead; drag: select a stretch of time (Audacity-style)
+      st.sel = null; st.selTrack = null; rowsEl.querySelectorAll('.clip.sel').forEach(x => x.classList.remove('sel'));
+      const t0 = xToT(e.clientX), x0 = e.clientX; let moved = false;
+      if (e.shiftKey && st.range) { const r = st.range; setRange(Math.min(r.a, t0), Math.max(r.b, t0)); emit('select'); return; }
+      rowsEl.setPointerCapture(e.pointerId);
+      rowsEl.onpointermove = ev => { if (!moved && Math.abs(ev.clientX - x0) < 4) return; moved = true; const t1 = xToT(ev.clientX); setRange(Math.min(t0, t1), Math.max(t0, t1)); };
+      rowsEl.onpointerup = rowsEl.onpointercancel = () => {
+        rowsEl.onpointermove = rowsEl.onpointerup = rowsEl.onpointercancel = null;
+        if (!moved) { setRange(null); cb.seek(t0); } else cb.seek(st.range.a);
+        emit('select');
+      };
+    }
     return;
   }
   const f = findClip(clipEl.dataset.clip); if (!f) return;

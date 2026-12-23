@@ -4,7 +4,10 @@ import {
   projectDuration, contentDuration, newProject, resetHistory, loadSaved, clearSaved, saveNow, clipKind, accepts, freeStart, KIND_NAMES
 } from './state.js';
 import { importFile, restoreMedia, mediaDur, audioCtx, decodeAudio } from './media.js';
-import { initTimeline, render as renderTL, setPlayhead, follow, zoom, fit, fmtTime } from './timeline.js';
+import { initTimeline, render as renderTL, setPlayhead, follow, zoom, fit, fmtTime, setRange } from './timeline.js';
+import { AFX, afxDefaults, GEQ_F } from './fxchain.js';
+import { reverse as dspReverse, stretch, pitchShift, slice, stats, silences, bpm as dspBpm, spectrum, drawSpectrogram, zip } from './dsp.js';
+import { mixOffline, toWav } from './audio.js';
 import * as pv from './preview.js';
 import { FONTS, FX_NAMES, LOOKS, visualRect, fxRect, textLayout, activeAt, wmValid } from './render.js';
 import { learnWatermark } from './wmlearn.js';
@@ -14,7 +17,7 @@ import { ensureAi } from './denoise.js';
 import { parseLocal, askClaude, SURA_BN } from './command.js';
 import { loadIndex, loadSurah, envelope, speechSegments, align, wrap, letters, arDigits, bnDigits, TAAWWUDH, TAAWWUDH_BN } from './ayah.js';
 import { TRANS, TRANS_ICON, prevTouching } from './trans.js';
-import { exportVideo, exportAudio, exportStill, saveBlob, capabilities } from './export.js';
+import { exportVideo, exportAudio, exportStill, saveBlob, capabilities, audioFormats } from './export.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -504,6 +507,7 @@ function formHTML(fields, prefix) {
     if (f.t === 'chk') return `<label class="chk"><input type="checkbox" id="${id}" ${v ? 'checked' : ''}> ${f.l}</label>`;
     if (f.t === 'btns') return `<div class="btnrow">${f.b.map((b, j) => `<button type="button" id="${id}_${j}">${b[0]}</button>`).join('')}</div>`;
     if (f.t === 'head') return `<div class="sec"><b>${f.l}</b></div>`;
+    if (f.t === 'hint') return `<p class="hint">${f.l}</p>`;
     let inp = '';
     if (f.t === 'range') inp = `<input type="range" id="${id}" min="${f.min}" max="${f.max}" step="${f.step}" value="${v}">`;
     else if (f.t === 'num') inp = `<input type="number" id="${id}" min="${f.min ?? ''}" max="${f.max ?? ''}" step="${f.step ?? .1}" value="${+(+v).toFixed(3)}">`;
@@ -521,7 +525,7 @@ function bindForm(fields, prefix, after) {
     const id = `${prefix}_${i}`;
     if (f.t === 'pair') return bindForm(f.f, id, after);
     if (f.t === 'btns') return f.b.forEach((b, j) => $(`${id}_${j}`).onclick = b[1]);
-    if (f.t === 'head') return;
+    if (f.t === 'head' || f.t === 'hint') return;
     const el = $(id); if (!el) return;
     const val = () => f.t === 'chk' ? el.checked : (f.t === 'range' || f.t === 'num') ? +el.value : el.value;
     el.addEventListener('input', () => { if (f.t === 'num' && el.value === '') return; f.set(val()); if (f.t === 'range') $(id + '_o').textContent = fmtVal(f, val()); after(false, f); });
@@ -615,6 +619,7 @@ function renderInspector(force) {
       fields.push({ t: 'head', l: 'সাউন্ড উন্নতি' },
         { t: 'sel', l: 'প্রিসেট', o: [['', 'বন্ধ'], ...Object.entries(ENH_PRESETS).map(([k, p]) => [k, p.n]), ['custom', 'নিজের মতো']], get: () => c.enh ? (c.enh.preset || 'custom') : '', set: v => { c.enh = v === '' ? null : v === 'custom' ? { ...(c.enh || ENH_PRESETS.masjid.s), preset: 'custom' } : { preset: v, ...ENH_PRESETS[v].s }; } });
       if (c.enh) for (const k of ENH_CTL) if (!k.only || c.enh[k.only]) fields.push({ t: 'range', l: k.l, min: k.min, max: k.max, step: k.step, u: k.u, get: () => c.enh[k.k] ?? 0, set: v => { c.enh[k.k] = v; c.enh.preset = 'custom'; } });
+      studioFields(c, f.track, fields);
     }
   }
   const timeF = [{ t: 'head', l: 'সময়' },
@@ -624,7 +629,7 @@ function renderInspector(force) {
   const all = [...fields, ...timeF];
   body.innerHTML = `<h2>${title}</h2><p class="hint">${KIND_NAMES[kind]} লেয়ার · ${esc(f.track.name)}</p><div class="form">${formHTML(all, 'f')}</div>`;
   bindForm(all, 'f', (final, fld) => {
-    const structural = fld && (fld.l === 'প্রিসেট' || fld.l === 'ধরন' || fld.l === 'গতি (স্পিড)' || /^ক্রপ/.test(fld.l) || fld.l === 'পেছনে বক্স');
+    const structural = fld && (fld.structural || fld.l === 'প্রিসেট' || fld.l === 'ধরন' || fld.l === 'গতি (স্পিড)' || /^ক্রপ/.test(fld.l) || fld.l === 'পেছনে বক্স');
     if (final) { commit('clips'); if (kind === 'audio' || kind === 'video') pv.refresh(); if (structural) renderInspector(true); }
     else live();
     if (fld && /শুরু|দৈর্ঘ্য|ধীরে|লেখা/.test(fld.l)) renderTL();
@@ -633,6 +638,7 @@ function renderInspector(force) {
 function trackInspector(tr, body) {
   const fields = [{ t: 'text', l: 'নাম', get: () => tr.name, set: v => tr.name = v }];
   if (tr.kind === 'audio' || tr.kind === 'video') fields.push({ t: 'range', l: 'ট্র্যাকের ভলিউম', min: 0, max: 2, step: .01, get: () => tr.vol ?? 1, set: v => tr.vol = v, fmt: v => Math.round(v * 100), u: '%' });
+  if (tr.kind === 'audio' || tr.kind === 'video') fields.push({ t: 'btns', b: [['ফাঁক বন্ধ করে জোড়া দিন (জয়েন)', () => { const m = joinTrack(tr); commit('all'); pv.refresh(); toast(m ? `ফাঁক বন্ধ হয়েছে, ${bnum(m)}টি টুকরো জোড়া লেগেছে` : 'ফাঁক বন্ধ করা হয়েছে'); }]] });
   fields.push({ t: 'btns', b: [['উপরে', () => moveTrack(tr, -1)], ['নিচে', () => moveTrack(tr, 1)], [`নতুন ${KIND_NAMES[tr.kind]} ট্র্যাক`, () => { const n = mkTrack(tr.kind); insertTrack(n); commit('tracks'); }], ['ট্র্যাক মুছুন', async () => {
     if (tr.clips.length && !await confirmBox(`"${tr.name}" ট্র্যাক আর এর ${tr.clips.length}টি ক্লিপ মুছবেন?`)) return;
     st.p.tracks.splice(st.p.tracks.indexOf(tr), 1); st.selTrack = null; commit('all'); pv.refresh();
@@ -652,11 +658,15 @@ function setSpeed(c, v) {
   c.dur = Math.max(.1, c.dur * old / v); if (v === 1) delete c.speed; else c.speed = v;
   renderTL(); toast(v === 1 ? 'স্বাভাবিক গতি' : `গতি ${bnum(v)}×। ${v !== 1 ? 'শব্দের সুরও সেই অনুযায়ী উঁচু-নিচু হবে; তেলাওয়াতের অডিওতে গতি না বদলানোই ভালো।' : ''}`, 6000);
 }
-function detachAudio(c) {
+function detachAudio(c, quiet) {
   let tr = st.p.tracks.find(t => t.kind === 'audio' && !t.locked && !t.clips.some(x => x.start < c.start + c.dur && c.start < x.start + x.dur));
   if (!tr) { tr = mkTrack('audio'); insertTrack(tr); }
-  addClip(tr, { id: uid(), media: c.media, start: c.start, dur: c.dur, in: c.in || 0, speed: c.speed || 1, vol: c.vol ?? 1, fadeIn: 0, fadeOut: 0, enh: c.enh ? { ...c.enh } : null });
-  c.vol = 0; c.enh = null; commit('all'); pv.refresh(); toast('অডিও আলাদা ট্র্যাকে নেওয়া হয়েছে। এখন আলাদাভাবে কাটা, সরানো বা বন্ধ করা যাবে।');
+  const n = { id: uid(), media: c.media, start: c.start, dur: c.dur, in: c.in || 0, speed: c.speed || 1, vol: c.vol ?? 1, fadeIn: 0, fadeOut: 0, enh: c.enh ? { ...c.enh } : null };
+  if (c.afx) n.afx = JSON.parse(JSON.stringify(c.afx)); if (c.ai) n.ai = c.ai;
+  addClip(tr, n); c.vol = 0; c.enh = null; delete c.afx;
+  if (quiet) return n;
+  commit('all'); pv.refresh(); toast('অডিও আলাদা ট্র্যাকে নেওয়া হয়েছে। এখন আলাদাভাবে কাটা, সরানো বা বন্ধ করা যাবে।');
+  return n;
 }
 
 // ---------- edit commands ----------
@@ -852,6 +862,7 @@ initTimeline($('timeline'), {
   seek: t => pv.seek(t),
   live: () => { pv.draw(); drawOverlay(); },
   trackChanged: tr => { pv.trackVolume(tr); pv.draw(); },
+  range: r => rangeInfo(r),
 });
 pv.initPreview($('view'), onTime);
 document.fonts && document.fonts.ready.then(() => pv.draw());
@@ -878,3 +889,261 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol) && !/cla
   navigator.serviceWorker.register('sw.js').catch(() => { });
 }
 window.__app = { aiCommand, trimPauses, autoAyat, st, importFiles, exportVideo, exportAudio, splitSel, deleteSel, commit, pv, findClip };
+
+
+// =====================================================================
+// Studio tools (Audacity-style): effects per clip, rendered effects,
+// time-range editing, analysis, extra export formats
+// =====================================================================
+const dB = x => (x >= 0 ? '' : '−') + bnum(Math.abs(Math.round(x * 10) / 10));
+function studioFields(c, tr, fields) {
+  const A = c.afx || {};
+  fields.push({ t: 'head', l: 'স্টুডিও ইফেক্ট (প্রতিটির সেটিং নিজের মতো)' });
+  const onList = AFX.filter(e => A[e.k]?.on), offList = AFX.filter(e => !A[e.k]?.on);
+  if (offList.length) fields.push({ t: 'sel', l: 'ইফেক্ট যোগ করুন', structural: true, o: [['', '— বেছে নিন —'], ...offList.map(e => [e.k, e.l])], get: () => '', set: v => { if (!v) return; c.afx = c.afx || {}; c.afx[v] = { ...afxDefaults(v), ...(c.afx[v] || {}), on: true }; } });
+  if (onList.length) fields.push({ t: 'btns', b: [[A.off ? '▶ ইফেক্টগুলো চালু করুন (তুলনা)' : '⏸ ইফেক্ট ছাড়া শুনুন (তুলনা)', () => { c.afx.off = !c.afx.off; commit('clips'); pv.refresh(); renderInspector(true); }]] });
+  for (const e of onList) {
+    const P = c.afx[e.k];
+    fields.push({ t: 'head', l: '● ' + e.l });
+    const params = e.p.map(p => p.log
+      ? { t: 'range', l: p.l, min: 0, max: 1000, step: 1, u: '', get: () => Math.round(1000 * Math.log(P[p.k] / p.min) / Math.log(p.max / p.min)), set: v => P[p.k] = Math.round(p.min * Math.pow(p.max / p.min, v / 1000)), fmt: v => { const f = Math.round(p.min * Math.pow(p.max / p.min, v / 1000)); return f >= 1000 ? (f / 1000).toFixed(1) + ' kHz' : f + ' Hz'; } }
+      : { t: 'range', l: p.l, min: p.min, max: p.max, step: p.step, u: p.u, get: () => P[p.k] ?? p.d, set: v => P[p.k] = v, ...(p.min < 0 ? { fmt: v => dB(v) } : {}) });
+    if (e.k === 'geq') { for (let i = 0; i < params.length; i += 2) fields.push(params[i + 1] ? { t: 'pair', f: [params[i], params[i + 1]] } : params[i]); }
+    else fields.push(...params);
+    fields.push({ t: 'btns', b: [['ডিফল্ট', () => { c.afx[e.k] = { ...afxDefaults(e.k), on: true }; commit('clips'); pv.refresh(); renderInspector(true); }], ['এই ইফেক্ট সরান', () => { delete c.afx[e.k]; commit('clips'); pv.refresh(); renderInspector(true); }]] });
+  }
+  if (tr.kind === 'audio' && prevTouching(tr, c)) fields.push({ t: 'head', l: 'ক্রসফেড (আগের ক্লিপের সাথে মিশে যাওয়া)' }, { t: 'range', l: 'ক্রসফেডের সময়', min: 0, max: 4, step: .1, u: ' সে', get: () => c.xf || 0, set: v => { if (v > 0) c.xf = v; else delete c.xf; } });
+  fields.push({ t: 'head', l: 'শব্দ বদলে নতুন করে তৈরি (আগের মতো দিয়ে ফেরানো যায়)' },
+    { t: 'btns', b: [['উল্টো (রিভার্স)', () => renderFx(c, 'reverse')], ['নরমালাইজ (পিক −১ dB)', () => normalizeClip(c)], ['এই ক্লিপ নিঃশব্দ', () => { c.vol = 0; commit('clips'); pv.refresh(); renderInspector(true); }]] },
+    { t: 'pair', f: [{ t: 'range', l: 'পিচ (সুর) বদল', min: -12, max: 12, step: .5, u: ' সেমিটোন', get: () => pendPitch, set: v => pendPitch = v, fmt: v => dB(v) }, { t: 'range', l: 'টেম্পো (সুর না বদলে গতি)', min: 50, max: 200, step: 5, u: '%', get: () => pendTempo, set: v => pendTempo = v }] },
+    { t: 'btns', b: [['পিচ প্রয়োগ করুন', () => renderFx(c, 'pitch', pendPitch)], ['টেম্পো প্রয়োগ করুন', () => renderFx(c, 'tempo', pendTempo)]] },
+    { t: 'hint', l: 'পিচ বদলালে তেলাওয়াতের মাদ ও গুন্নাহ অস্বাভাবিক শোনাতে পারে; তেলাওয়াতের আসল কণ্ঠে এটা ব্যবহার না করাই ভালো। ভয়েসওভার বা মিউজিক-ছাড়া সাউন্ডে কাজে লাগবে।' });
+}
+let pendPitch = 0, pendTempo = 100;
+// the clip's sound (source part it plays), as an AudioBuffer
+function clipSource(c) {
+  const b = st.media[c.media]?.buffer; if (!b) return null;
+  const sp = c.speed || 1, a = c.in || 0; return slice(b, a, Math.min(b.duration, a + c.dur * sp));
+}
+async function bufferToMedia(buf, name) {
+  const file = new File([toWav(buf, 24)], name + '.wav', { type: 'audio/wav' });
+  return importFile(file);
+}
+let fxBusy = false;
+async function renderFx(c, kind, amount) {
+  if (fxBusy) return; let f = findClip(c.id); if (!f) return;
+  if (f.track.kind === 'video') { c = detachAudio(c, true); f = findClip(c.id); }
+  const src = clipSource(c); if (!src) return toast('এই ক্লিপে শব্দ নেই');
+  if (kind === 'pitch' && !amount) return toast('আগে পিচের মান বেছে নিন');
+  if (kind === 'tempo' && amount === 100) return toast('আগে টেম্পোর মান বেছে নিন');
+  fxBusy = true; pv.pause();
+  const label = { reverse: 'উল্টো করা', pitch: 'পিচ বদল', tempo: 'টেম্পো বদল' }[kind];
+  try {
+    const prog = p => toast(`${label} হচ্ছে… ${bnum(Math.round(p * 100))}%`, 60000);
+    prog(0);
+    const out = kind === 'reverse' ? dspReverse(src) : kind === 'pitch' ? await pitchShift(src, amount, prog) : await stretch(src, 100 / amount, prog);
+    const name = (st.p.media[c.media]?.name || 'sound').replace(/\.[^.]+$/, '') + ' (' + label + ')';
+    const meta = await bufferToMedia(out, name);
+    c.media = meta.id; c.in = 0; const sp = c.speed || 1; c.dur = out.duration / sp;
+    if (c.ai) await ensureAi(meta.id).catch(() => { });
+    commit('all'); pv.refresh(); renderInspector(true);
+    toast(`${label} সম্পন্ন। পছন্দ না হলে "আগের মতো" চাপুন।`, 5000);
+  } catch (e) { console.error(e); toast('করা গেল না: ' + e.message); }
+  finally { fxBusy = false; }
+}
+function normalizeClip(c) {
+  const src = clipSource(c); if (!src) return;
+  const s = stats(src), pk = Math.pow(10, s.peak / 20); if (pk < 1e-5) return toast('ক্লিপটা প্রায় নিঃশব্দ');
+  c.vol = Math.min(8, Math.pow(10, -1 / 20) / pk); commit('clips'); pv.refresh(); renderInspector(true);
+  toast(`পিক ছিল ${dB(s.peak)} dB, এখন ভলিউম ${bnum(Math.round(c.vol * 100))}%`);
+}
+// join: close the gaps on a track and merge pieces that continue the same recording
+function joinTrack(tr) {
+  const cs = tr.clips.slice().sort((a, b) => a.start - b.start); if (!cs.length) return 0;
+  let t = cs[0].start, merged = 0; const out = [];
+  for (const c of cs) {
+    c.start = t; const p = out[out.length - 1];
+    if (p && p.media === c.media && p.in !== undefined && (p.speed || 1) === (c.speed || 1) && Math.abs((p.in || 0) + p.dur * (p.speed || 1) - (c.in || 0)) < .02 && JSON.stringify([p.enh, p.afx, p.vol]) === JSON.stringify([c.enh, c.afx, c.vol])) { p.dur += c.dur; p.fadeOut = c.fadeOut; merged++; }
+    else out.push(c);
+    t += c.dur;
+  }
+  tr.clips = out; return merged;
+}
+
+// ---------- time range (drag on an empty part of the timeline) ----------
+const R = () => st.range;
+function rangeInfo(r) {
+  $('selBar').hidden = !r;
+  if (r) $('selInfo').textContent = `নির্বাচিত: ${fmtTime(r.a)} – ${fmtTime(r.b)} (${bnum((r.b - r.a).toFixed(1))} সে)`;
+}
+function piecesIn(tr, a, b) { // copies of the parts of clips inside [a,b], start relative to a
+  const out = [];
+  for (const c of tr.clips) {
+    const s = Math.max(a, c.start), e = Math.min(b, c.start + c.dur); if (e - s < .02) continue;
+    const n = JSON.parse(JSON.stringify(c)); n.id = uid(); n.start = s - a; n.dur = e - s;
+    if (n.in !== undefined) n.in = (c.in || 0) + (s - c.start) * (c.speed || 1);
+    if (s > c.start) { delete n.tr; n.fadeIn = 0; } if (e < c.start + c.dur) n.fadeOut = 0;
+    delete n.auto; delete n.ak; out.push(n);
+  }
+  return out;
+}
+function copyRange() {
+  const r = R(); if (!r) return;
+  st.clipboard = { range: true, dur: r.b - r.a, tracks: st.p.tracks.map(tr => ({ id: tr.id, kind: tr.kind, clips: piecesIn(tr, r.a, r.b) })).filter(x => x.clips.length) };
+  toast('নির্বাচিত অংশ কপি হয়েছে। প্লেহেড সরিয়ে পেস্ট (Ctrl+V) করুন, তাতে ওই জায়গায় ঢুকে যাবে।', 5000);
+}
+function splitAllAt(t) { for (const tr of st.p.tracks) { if (tr.locked) continue; for (const c of tr.clips.slice()) if (t > c.start + .02 && t < c.start + c.dur - .02) splitClip(c.id, t); } }
+function pasteRange() {
+  const cb = st.clipboard, t = st.t, D = cb.dur;
+  splitAllAt(t);
+  for (const tr of st.p.tracks) if (!tr.locked) for (const c of tr.clips) if (c.start >= t - .01) c.start += D;
+  for (const x of cb.tracks) {
+    let tr = st.p.tracks.find(q => q.id === x.id && !q.locked) || st.p.tracks.find(q => q.kind === x.kind && !q.locked);
+    if (!tr) { tr = mkTrack(x.kind); insertTrack(tr); }
+    for (const c of x.clips) addClip(tr, { ...JSON.parse(JSON.stringify(c)), id: uid(), start: t + c.start });
+  }
+  setRange(t, t + D); commit('all'); pv.refresh(); toast(`${bnum(D.toFixed(1))} সেকেন্ড ঢোকানো হয়েছে`);
+}
+function rangeOp(op) {
+  const r = R(); if (!r && op !== 'paste') return;
+  const avIn = () => st.p.tracks.filter(t => (t.kind === 'audio' || t.kind === 'video') && !t.locked).flatMap(t => t.clips.map(c => ({ c, t }))).filter(({ c }) => c.in !== undefined && st.media[c.media]?.buffer && c.start >= r.a - .02 && c.start + c.dur <= r.b + .02);
+  switch (op) {
+    case 'copy': return copyRange();
+    case 'cut': copyRange(); removeRange(r.a, r.b); setRange(null); pv.seek(r.a); break;
+    case 'del': removeRange(r.a, r.b); setRange(null); pv.seek(r.a); toast('মুছে ফাঁক বন্ধ করা হয়েছে'); break;
+    case 'trim': { const end = projectDuration(); removeRange(r.b, end); removeRange(0, r.a); setRange(null); pv.seek(0); toast('শুধু নির্বাচিত অংশ রাখা হয়েছে'); break; }
+    case 'split': splitAllAt(r.a); splitAllAt(r.b); toast('দুই প্রান্তে ভাগ করা হয়েছে'); break;
+    case 'silence': splitAllAt(r.a); splitAllAt(r.b); { const l = avIn(); for (const { c } of l) c.vol = 0; toast(l.length ? 'এই অংশ নিঃশব্দ করা হয়েছে (ছবি থাকবে)' : 'এই অংশে শব্দ নেই'); } break;
+    case 'fi': case 'fo': splitAllAt(r.a); splitAllAt(r.b); { const l = avIn(); for (const { c } of l) { if (op === 'fi') c.fadeIn = c.dur; else c.fadeOut = c.dur; } toast(op === 'fi' ? 'এই অংশে শব্দ ধীরে বাড়বে' : 'এই অংশে শব্দ ধীরে কমবে'); } break;
+    case 'reverse': splitAllAt(r.a); splitAllAt(r.b); commit('all'); { const l = avIn().filter(x => x.t.kind === 'audio'); if (!l.length) return toast('এই অংশে আলাদা অডিও ট্র্যাক নেই। ভিডিওর শব্দ উল্টাতে আগে "অডিও আলাদা ট্র্যাকে নিন" চাপুন।', 6000); (async () => { for (const x of l) await renderFx(x.c, 'reverse'); })(); } return;
+    case 'loop': return toggleLoop();
+    case 'export': $('bExport').click(); setTimeout(() => { $('exRange').value = 'sel'; syncExportOpts(); }, 50); return;
+    case 'ana': document.querySelector('[data-tab="ana"]').click(); $('anaSrc').value = 'sel'; runAnalysis(); return;
+    case 'clear': setRange(null); return;
+  }
+  commit('all'); pv.refresh();
+}
+let loopT = 0;
+function toggleLoop() {
+  if (loopT) { clearInterval(loopT); loopT = 0; pv.pause(); toast('লুপ বন্ধ'); return; }
+  const r = R(); if (!r) return; pv.seek(r.a); pv.play();
+  loopT = setInterval(() => { const q = R(); if (!q || !pv.isPlaying()) { clearInterval(loopT); loopT = 0; return; } if (pv.now() >= q.b) pv.seek(q.a); }, 30);
+  toast('নির্বাচিত অংশ বারবার বাজছে। থামাতে আবার চাপুন।');
+}
+$('selBar').addEventListener('click', e => {
+  const b = e.target.closest('[data-r]'); if (!b) return;
+  if (b.dataset.r === 'fade') { const r = R(); const mid = (r.a + r.b) / 2; rangeOp(mid < projectDuration() / 2 ? 'fi' : 'fo'); return; }
+  rangeOp(b.dataset.r);
+});
+// fade button: ask which way
+$('selBar').querySelector('[data-r="fade"]').outerHTML = '<button data-r="fi" title="এই অংশে শব্দ শূন্য থেকে ধীরে বাড়বে">ফেড-ইন</button><button data-r="fo" title="এই অংশে শব্দ ধীরে কমে শূন্য হবে">ফেড-আউট</button>';
+addEventListener('keydown', e => {
+  if (e.target.closest('input,textarea,select,[contenteditable]') || $('exportDlg').open) return;
+  const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
+  if (st.range) {
+    if (mod && k === 'x') { e.preventDefault(); e.stopImmediatePropagation(); rangeOp('cut'); }
+    else if (mod && k === 'c') { e.stopImmediatePropagation(); rangeOp('copy'); }
+    else if (k === 'delete' || k === 'backspace') { e.preventDefault(); e.stopImmediatePropagation(); rangeOp('del'); }
+    else if (k === 'escape') rangeOp('clear');
+  }
+  if (mod && k === 'v' && st.clipboard?.range) { e.preventDefault(); e.stopImmediatePropagation(); pasteRange(); }
+  if (mod && k === 'a') { e.preventDefault(); setRange(0, projectDuration()); }
+}, true);
+// toolbar paste also understands a copied range
+{ const old = $('bPaste').onclick; $('bPaste').onclick = () => st.clipboard?.range ? pasteRange() : old(); }
+
+// ---------- analysis tab ----------
+let anaBusy = false;
+async function runAnalysis() {
+  if (anaBusy) return; const out = $('anaOut'), src = $('anaSrc').value;
+  let buf = null, label = '';
+  anaBusy = true; out.innerHTML = '<p class="hint">মাপা হচ্ছে…</p>';
+  try {
+    if (src === 'clip') { const f = st.sel && findClip(st.sel); if (!f || !(buf = clipSource(f.clip))) throw new Error('আগে টাইমলাইনে শব্দসহ একটা ক্লিপ নির্বাচন করুন'); label = 'ক্লিপের মূল রেকর্ডিং'; }
+    else { const r = src === 'sel' ? R() : { a: 0, b: projectDuration() }; if (!r || r.b - r.a < .1) throw new Error(src === 'sel' ? 'আগে টাইমলাইনে ফাঁকা জায়গায় টেনে একটা অংশ নির্বাচন করুন' : 'প্রজেক্টে কিছু নেই'); buf = await mixOffline(r.a, r.b, {}); label = src === 'sel' ? `নির্বাচিত অংশ ${fmtTime(r.a)}–${fmtTime(r.b)}` : 'পুরো মিক্স'; }
+    const off = src === 'sel' ? R().a : src === 'clip' ? (findClip(st.sel).clip.start) : 0;
+    const s = stats(buf), sil = silences(buf, .5), tb = dspBpm(buf);
+    const sp = spectrum(buf);
+    const lufsNote = s.lufs > -11 ? 'খুব জোরে' : s.lufs < -20 ? 'আস্তে; এক্সপোর্টে −১৪ চালু রাখুন' : 'ইউটিউবের কাছাকাছি';
+    out.innerHTML = `<h4>${esc(label)}</h4>
+      <div class="stats">
+        <div>দৈর্ঘ্য<b>${fmtTime(s.dur)}</b></div><div>লাউডনেস<b>${dB(s.lufs)} LUFS</b><small>${lufsNote}</small></div>
+        <div>পিক লেভেল<b>${dB(s.peak)} dBFS</b></div><div>RMS (গড় জোর)<b>${dB(s.rms)} dBFS</b></div>
+        <div>ক্লিপিং (ফেটে যাওয়া)<b>${s.clip ? bnum(s.clip) + 'টি স্যাম্পল' : 'নেই ✓'}</b></div><div>টেম্পো<b>${tb.confidence > 12 ? bnum(Math.round(tb.bpm)) + ' BPM' : 'নির্দিষ্ট তাল নেই'}</b></div>
+        <div>স্যাম্পল রেট<b>${bnum(s.sr)} Hz</b></div><div>চ্যানেল<b>${s.ch > 1 ? 'স্টেরিও' : 'মনো'}</b></div>
+      </div>
+      ${s.clip ? `<h4>ক্লিপিং যেখানে</h4><div class="lst">${s.clipAt.map(t => `<button data-t="${t + off}">${fmtTime(t + off)}</button>`).join(' ')}</div>` : ''}
+      <h4>নিঃশব্দ অংশ (½ সেকেন্ডের বেশি): ${bnum(sil.list.length)}টি</h4>
+      <div class="lst">${sil.list.map(([a, b]) => `<button data-t="${a + off}">${fmtTime(a + off)}–${fmtTime(b + off)}</button>`).join(' ') || 'নেই'}</div>
+      <h4>ফ্রিকোয়েন্সি স্পেকট্রাম</h4><canvas id="anaSpec" width="640" height="200"></canvas>
+      <h4>স্পেকট্রোগ্রাম (সময়ের সাথে ফ্রিকোয়েন্সি)</h4><canvas id="anaSg" width="640" height="220"></canvas>
+      <p class="hint">স্পেকট্রোগ্রামে নিচে ভারী শব্দ, উপরে তীক্ষ্ণ শব্দ; উজ্জ্বল রং মানে জোরে। পুরো চওড়ায় সমান রেখা দেখা গেলে সেটা সাধারণত ফ্যান বা এসির নয়েজ।</p>`;
+    drawSpectrum($('anaSpec'), sp); drawSpectrogram($('anaSg'), buf);
+  } catch (e) { out.innerHTML = `<p class="hint">${esc(e.message)}</p>`; console.warn(e); }
+  finally { anaBusy = false; }
+}
+function drawSpectrum(cv, sp) {
+  const g = cv.getContext('2d'), W = cv.width, H = cv.height, fmin = 20, fmax = Math.min(20000, sp.sr / 2);
+  g.fillStyle = '#0b0910'; g.fillRect(0, 0, W, H);
+  const x = f => Math.log(f / fmin) / Math.log(fmax / fmin) * W, y = d => H - (d + 100) / 90 * H;
+  g.strokeStyle = 'rgba(255,255,255,.1)'; g.fillStyle = 'rgba(255,255,255,.5)'; g.font = '11px Kalpurush';
+  for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) { g.beginPath(); g.moveTo(x(f), 0); g.lineTo(x(f), H); g.stroke(); g.fillText(f >= 1000 ? bnum(f / 1000) + 'k' : bnum(f), x(f) + 2, H - 4); }
+  for (const d of [-20, -40, -60, -80]) { g.beginPath(); g.moveTo(0, y(d)); g.lineTo(W, y(d)); g.stroke(); g.fillText(dB(d), 2, y(d) - 2); }
+  g.beginPath(); g.strokeStyle = '#f2c14e'; g.lineWidth = 1.5; let first = true;
+  for (let i = 1; i < sp.db.length; i++) { const f = i * sp.sr / sp.N; if (f < fmin || f > fmax) continue; const X = x(f), Y = y(sp.db[i]); first ? g.moveTo(X, Y) : g.lineTo(X, Y); first = false; }
+  g.stroke();
+}
+$('anaGo').onclick = runAnalysis;
+$('anaOut').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (b) pv.seek(+b.dataset.t); });
+
+// ---------- export dialog: formats, range, single track, all tracks ----------
+const AUD_FMTS = ['mp3', 'wav', 'flac', 'm4a', 'webm'];
+function syncExportOpts() {
+  const fmt = new FormData($('exportForm')).get('fmt'), aud = AUD_FMTS.includes(fmt);
+  $('exAudioOpts').style.display = aud ? 'contents' : 'none';
+  $('exQRow').hidden = fmt !== 'mp4';
+  $('exBitsRow').hidden = !(fmt === 'wav' || fmt === 'flac');
+  $('exKbpsRow').hidden = !(fmt === 'mp3' || fmt === 'm4a' || fmt === 'webm');
+  const sel = $('exRange').querySelector('[value="sel"]'); sel.disabled = !st.range; if (!st.range && $('exRange').value === 'sel') $('exRange').value = 'all';
+  sel.textContent = st.range ? `নির্বাচিত অংশ (${fmtTime(st.range.a)}–${fmtTime(st.range.b)})` : 'নির্বাচিত অংশ (আগে টাইমলাইনে টেনে বাছুন)';
+}
+$('exportForm').addEventListener('change', syncExportOpts);
+$('bExport').addEventListener('click', async () => {
+  const tr = st.p.tracks.filter(t => (t.kind === 'audio' || t.kind === 'video') && t.clips.some(c => st.media[c.media]?.buffer));
+  $('exTrack').innerHTML = `<option value="">সব ট্র্যাক একসাথে (ফুল মিক্স)</option>${tr.map(t => `<option value="${t.id}">শুধু: ${esc(t.name)}</option>`).join('')}${tr.length > 1 ? '<option value="*">প্রতিটি ট্র্যাক আলাদা ফাইলে (ZIP)</option>' : ''}`;
+  syncExportOpts();
+  const f = await audioFormats(); $('fmtM4a').hidden = !f.m4a; $('fmtWebm').hidden = !f.webm;
+});
+{
+  const orig = $('exGo').onclick;
+  $('exGo').onclick = async () => {
+    const fmt = new FormData($('exportForm')).get('fmt');
+    if (!AUD_FMTS.includes(fmt)) return orig();
+    const name = ($('exName').value || 'tilawat').trim(), target = $('exLoud').checked ? -14 : null;
+    const r = $('exRange').value === 'sel' && st.range ? st.range : null, trk = $('exTrack').value;
+    const opt = { target, from: r ? r.a : 0, to: r ? r.b : null, bits: +$('exBits').value, kbps: +$('exKbps').value };
+    pv.pause(); abort = new AbortController(); opt.signal = abort.signal;
+    $('exGo').disabled = true; $('exProg').hidden = false; $('exProg').value = 0; $('exCancel').textContent = 'বাতিল';
+    const prog = (v, m) => { $('exProg').value = v; if (m) $('exMsg').textContent = m; };
+    try {
+      let blob, fname;
+      if (trk === '*') {
+        const list = st.p.tracks.filter(t => (t.kind === 'audio' || t.kind === 'video') && t.clips.some(c => st.media[c.media]?.buffer)), files = [];
+        for (let i = 0; i < list.length; i++) { prog(i / list.length, `ট্র্যাক ${bnum(i + 1)}/${bnum(list.length)}: ${list[i].name}`); const x = await exportAudio(fmt, { ...opt, solo: list[i].id, onProgress: v => prog((i + v) / list.length) }); files.push({ name: `${bnum(i + 1)} ${list[i].name}.${x.ext}`.replace(/[\\/:*?"<>|]+/g, '_'), blob: x.blob }); }
+        blob = await zip(files); fname = `${name} (আলাদা ট্র্যাক).zip`;
+      } else {
+        prog(0, 'অডিও তৈরি হচ্ছে…');
+        const x = await exportAudio(fmt, { ...opt, solo: trk || null, onProgress: v => prog(v) });
+        blob = x.blob; const tn = trk ? ' - ' + (st.p.tracks.find(t => t.id === trk)?.name || '') : '';
+        fname = `${name}${tn}${r ? ' (অংশ)' : ''}.${x.ext}`.replace(/[\\/:*?"<>|]+/g, '_');
+      }
+      prog(1, 'সেভ হচ্ছে…');
+      const where = await saveBlob(blob, fname);
+      $('exMsg').textContent = `সেভ হয়েছে: ${where} (${bnum((blob.size / 1048576).toFixed(1))} MB)`;
+      window.__lastExport = { blob, fname };
+    } catch (e) {
+      const m = String(e && e.message || e); $('exMsg').textContent = m === 'cancel' ? 'বাতিল করা হয়েছে।' : 'এক্সপোর্টে সমস্যা: ' + m; console.error(e);
+    } finally { abort = null; $('exGo').disabled = false; $('exCancel').textContent = 'বন্ধ করুন'; }
+  };
+}
+Object.assign(window.__app || (window.__app = {}), { rangeOp, setRange, pasteRange, joinTrack, renderFx, normalizeClip, runAnalysis, clipSource });

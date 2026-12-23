@@ -4,7 +4,7 @@
 export const MATCH_F = [100, 140, 200, 280, 400, 560, 800, 1130, 1600, 2260, 3200, 4500, 6400, 9000, 12700];
 const MATCH_Q = 1.6, N = 4096;
 
-function fft(re, im) { // in-place radix-2
+export function fft(re, im) { // in-place radix-2
   const n = re.length;
   for (let i = 1, j = 0; i < n; i++) { let b = n >> 1; for (; j & b; b >>= 1) j ^= b; j ^= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]];[im[i], im[j]] = [im[j], im[i]]; } }
   for (let len = 2; len <= n; len <<= 1) {

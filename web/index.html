@@ -41,6 +41,7 @@
       <button role="tab" data-tab="fx">ইফেক্ট</button>
       <button role="tab" data-tab="trans">ট্রানজিশন</button>
       <button role="tab" data-tab="sound">সাউন্ড</button>
+      <button role="tab" data-tab="ana">বিশ্লেষণ</button>
       <button role="tab" data-tab="project">প্রজেক্ট</button>
     </nav>
     <section class="tabp" id="tab-media">
@@ -110,6 +111,16 @@
         <p class="hint" id="refHow" hidden>গ্রাফ পড়ার নিয়ম: বাম দিকে ভারী (নিচু) শব্দ, ডান দিকে উজ্জ্বল (উঁচু) শব্দ। রেখা মাঝের দাগের উপরে মানে ওই অংশ আপনার কণ্ঠে বাড়ানো হয়েছে, নিচে মানে কমানো হয়েছে। এটা শুধু আওয়াজের রঙ বদলায়, সুর বা লয় নয়।</p>
       </div>
     </section>
+    <section class="tabp" id="tab-ana" hidden>
+      <p class="hint">শব্দ মেপে দেখুন: পিক, RMS, লাউডনেস, ক্লিপিং, নিঃশব্দ অংশ, টেম্পো, স্পেকট্রোগ্রাম আর ফ্রিকোয়েন্সি স্পেকট্রাম।</p>
+      <label class="row">কী মাপবেন <select id="anaSrc" class="wide">
+        <option value="mix">পুরো মিক্স (ইফেক্টসহ, যা এক্সপোর্টে যাবে)</option>
+        <option value="sel">টাইমলাইনে নির্বাচিত অংশ (মিক্স)</option>
+        <option value="clip">নির্বাচিত ক্লিপের মূল রেকর্ডিং</option>
+      </select></label>
+      <button class="wide" id="anaGo">বিশ্লেষণ করুন</button>
+      <div id="anaOut"></div>
+    </section>
     <section class="tabp" id="tab-project" hidden>
       <div id="projForm" class="form"></div>
       <button class="wide danger" id="bNew">নতুন প্রজেক্ট শুরু করুন</button>
@@ -133,6 +144,21 @@
       <button id="bFit" class="ibtn" title="পুরো টাইমলাইন দেখুন"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
       <button id="bZoomIn" class="ibtn" title="বড় করুন">+</button>
     </div>
+    <div class="selbar" id="selBar" hidden>
+      <span class="selinfo" id="selInfo"></span>
+      <button data-r="cut" title="কেটে ক্লিপবোর্ডে নিন (Ctrl+X)">✂ কাট</button>
+      <button data-r="copy" title="কপি (Ctrl+C)">কপি</button>
+      <button data-r="del" title="মুছে ফাঁক বন্ধ করুন (Delete)">মুছুন</button>
+      <button data-r="trim" title="শুধু এই অংশ রেখে বাকিটা বাদ">শুধু এটুকু রাখুন</button>
+      <button data-r="silence" title="এই অংশের শব্দ বন্ধ (ফাঁক থাকবে)">নিঃশব্দ</button>
+      <button data-r="split" title="দুই প্রান্তে ক্লিপ ভাগ করুন">দুই প্রান্তে ভাগ</button>
+      <button data-r="fade" title="এই অংশে শব্দ ধীরে কমবে বা বাড়বে">ফেড</button>
+      <button data-r="reverse" title="অডিও উল্টো করুন">উল্টো</button>
+      <button data-r="loop" title="এই অংশ বারবার চালান">⟲ চালান</button>
+      <button data-r="export" title="শুধু এই অংশ এক্সপোর্ট">এক্সপোর্ট</button>
+      <button data-r="ana" title="এই অংশ বিশ্লেষণ">বিশ্লেষণ</button>
+      <button data-r="clear" class="x" title="নির্বাচন বাতিল (Esc)">✕</button>
+    </div>
   </main>
 
   <aside id="insp" aria-label="নির্বাচিত ক্লিপ">
@@ -149,10 +175,19 @@
       <label><input type="radio" name="fmt" value="mp4" checked> <b>MP4 ভিডিও</b><small>ইউটিউব, ফেসবুক, হোয়াটসঅ্যাপ</small></label>
       <label><input type="radio" name="fmt" value="mp3"> <b>MP3 অডিও</b><small>শুধু শব্দ</small></label>
       <label><input type="radio" name="fmt" value="wav"> <b>WAV অডিও</b><small>সবচেয়ে ভালো মান</small></label>
+      <label><input type="radio" name="fmt" value="flac"> <b>FLAC অডিও</b><small>লসলেস, WAV-এর প্রায় অর্ধেক</small></label>
+      <label id="fmtM4a"><input type="radio" name="fmt" value="m4a"> <b>M4A (AAC)</b><small>ফোন ও আইফোনে চলে</small></label>
+      <label id="fmtWebm"><input type="radio" name="fmt" value="webm"> <b>WebM (Opus)</b><small>ছোট ফাইল, ভালো মান</small></label>
       <label><input type="radio" name="fmt" value="png"> <b>PNG ছবি</b><small>প্লেহেডের ফ্রেম (থাম্বনেইল)</small></label>
     </fieldset>
     <label class="row">ফাইলের নাম <input id="exName" type="text"></label>
-    <label class="row">মান <select id="exQ"><option value="high">উচ্চ</option><option value="mid">মাঝারি (ছোট ফাইল)</option></select></label>
+    <div id="exAudioOpts" class="exa">
+      <label class="row">কোন অংশ <select id="exRange"><option value="all">পুরো প্রজেক্ট</option><option value="sel">টাইমলাইনে নির্বাচিত অংশ</option></select></label>
+      <label class="row">কোন ট্র্যাক <select id="exTrack"></select></label>
+      <label class="row" id="exBitsRow">বিট ডেপথ <select id="exBits"><option value="24">২৪-বিট (স্টুডিও)</option><option value="16">১৬-বিট (সিডি)</option></select></label>
+      <label class="row" id="exKbpsRow">বিটরেট <select id="exKbps"><option value="320">৩২০ kbps</option><option value="256" selected>২৫৬ kbps</option><option value="192">১৯২ kbps</option><option value="128">১২৮ kbps</option></select></label>
+    </div>
+    <label class="row" id="exQRow">মান <select id="exQ"><option value="high">উচ্চ</option><option value="mid">মাঝারি (ছোট ফাইল)</option></select></label>
     <label class="row chk"><input id="exLoud" type="checkbox" checked> ভলিউম ইউটিউবের মাপে আনুন (−14 LUFS)</label>
     <p class="hint" id="exInfo"></p>
     <progress id="exProg" max="1" value="0" hidden></progress>
@@ -166,6 +201,7 @@
 <script src="vendor/mp4box.all.min.js"></script>
 <script src="vendor/mp4-muxer.js"></script>
 <script src="vendor/lame.min.js"></script>
+<script src="vendor/webm-muxer.js"></script>
 <script type="module" src="js/main.js"></script>
 </body>
 </html>
