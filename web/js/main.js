@@ -127,7 +127,21 @@ $('fxPresets').addEventListener('click', e => {
   placeOnFreeTrack('fx', clip); st.sel = clip.id; commit('all'); pv.draw(); showInspectorOnMobile();
   if (p.fx === 'delogo') toast('প্রিভিউতে হলুদ বক্সটা টেনে ওয়াটারমার্কের উপর বসান, তারপর ডানে "ওয়াটারমার্ক মেপে পরিষ্কার মুছুন" চাপুন।', 6000);
 });
-$('enhPresets').innerHTML = Object.entries(ENH_PRESETS).map(([k, p]) => `<button class="preset" data-k="${k}"><b>${p.n}</b><small>${p.d || 'প্রতিধ্বনি ' + p.s.rev + '%' + (p.s.echo ? ', ইকো ' + p.s.echo + '%' : '')}</small></button>`).join('');
+// the user's own sound presets live in localStorage and join the built-in list
+const SND_KEY = 'ts.sndp';
+function loadMySounds() { let a = []; try { a = JSON.parse(localStorage.getItem(SND_KEY) || '[]'); } catch (e) { } for (const k of Object.keys(ENH_PRESETS)) if (k.startsWith('u_')) delete ENH_PRESETS[k]; for (const p of a) ENH_PRESETS[p.k] = { n: p.n, d: 'নিজের প্রিসেট', s: p.s, mine: true }; return a; }
+function renderEnhPresets() {
+  loadMySounds();
+  $('enhPresets').innerHTML = Object.entries(ENH_PRESETS).map(([k, p]) => `<button class="preset${p.mine ? ' mine' : ''}" data-k="${k}"><b>${p.mine ? '⭐ ' : ''}${p.n}</b><small>${p.d || 'প্রতিধ্বনি ' + bnDigits(p.s.rev) + '%' + (p.s.echo ? ', ইকো ' + bnDigits(p.s.echo) + '%' : '')}</small>${p.mine ? '<span class="x" data-del="' + k + '" title="মুছুন">✕</span>' : ''}</button>`).join('');
+}
+renderEnhPresets();
+$('sndSave').onclick = () => {
+  const c = soundTargets().find(c => c.enh); if (!c) return toast('আগে কোনো ক্লিপে সাউন্ড প্রিসেট লাগান, স্লাইডার দিয়ে মনের মতো করুন, তারপর রাখুন।', 6000);
+  const n = (prompt('প্রিসেটের নাম দিন:', 'আমার তেলাওয়াত') || '').trim(); if (!n) return;
+  const sv = {}; for (const ct of ENH_CTL) if (ct.k in c.enh && !ct.only) sv[ct.k] = c.enh[ct.k];
+  const a = loadMySounds(), k = 'u_' + Date.now().toString(36); a.push({ k, n, s: sv }); localStorage.setItem(SND_KEY, JSON.stringify(a));
+  c.enh.preset = k; commit('clips'); renderEnhPresets(); toast(`"${n}" নিজের প্রিসেট হিসেবে রাখা হয়েছে`);
+};
 function soundTargets() {
   const f = st.sel && findClip(st.sel);
   if (f && (f.track.kind === 'audio' || f.track.kind === 'video') && f.clip.media && st.media[f.clip.media]?.buffer) return [f.clip];
@@ -135,6 +149,7 @@ function soundTargets() {
   return all;
 }
 $('enhPresets').addEventListener('click', e => {
+  const del = e.target.closest('[data-del]'); if (del) { e.stopPropagation(); const k = del.dataset.del; if (!confirm(`"${ENH_PRESETS[k]?.n}" প্রিসেট মুছবেন?`)) return; localStorage.setItem(SND_KEY, JSON.stringify(loadMySounds().filter(p => p.k !== k))); renderEnhPresets(); return; }
   const b = e.target.closest('.preset'); if (!b) return; const ts = soundTargets();
   if (!ts.length) return toast('শব্দসহ কোনো ক্লিপ নেই।');
   for (const c of ts) { const keep = c.enh && c.enh.match ? { match: c.enh.match, mamt: c.enh.mamt } : {}; c.enh = { preset: b.dataset.k, ...ENH_PRESETS[b.dataset.k].s, ...keep }; }
@@ -232,7 +247,7 @@ function ayLines(text, font, size, maxLines, minSize) {
     if (lines.length <= maxLines || sz <= minSize) return { text: lines.join('\n'), size: sz, n: lines.length };
   }
 }
-export async function autoAyat({ sura, from, to, taw, bas, bn }) {
+async function ayItems({ sura, from, to, taw, bas }) {
   lastSura = sura;
   const verses = await loadSurah(sura); to = Math.min(to, verses.length); from = Math.max(1, Math.min(from, to));
   const items = [];
@@ -240,9 +255,17 @@ export async function autoAyat({ sura, from, to, taw, bas, bn }) {
   if (bas && sura !== 1 && sura !== 9) { const b = (await loadSurah(1))[0]; items.push({ ar: b[0], bn: b[1] }); }
   for (let k = from; k <= to; k++) items.push({ ar: verses[k - 1][0] + ' ﴿' + arDigits(k) + '﴾', bn: verses[k - 1][1] + ' (' + bnDigits(k) + ')', w0: verses[k - 1][0] });
   for (const it of items) it.w = letters(it.w0 || it.ar);
+  return items;
+}
+export async function autoAyat(opt) {
+  const items = await ayItems(opt);
   const segs = speechSegments(envelope());
   if (!segs.length) throw new Error('nosound');
   const tm = align(items, segs); if (!tm) throw new Error('align');
+  await placeAyat(items, tm, opt.bn);
+  return { n: items.length, segs: segs.length, times: tm, rough: !!tm.rough };
+}
+async function placeAyat(items, tm, bn) {
   // remove earlier automatic subtitles
   for (const tr of st.p.tracks) tr.clips = tr.clips.filter(c => !c.auto);
   st.p.tracks = st.p.tracks.filter(tr => !(tr.auto && !tr.clips.length));
@@ -265,20 +288,42 @@ export async function autoAyat({ sura, from, to, taw, bas, bn }) {
   });
   if (st.p.tpl && TEMPLATES[st.p.tpl]?.title) tplTitle(TEMPLATES[st.p.tpl]);
   commit('all'); pv.draw();
-  return { n: items.length, segs: segs.length, times: tm };
 }
+const ayOpt = () => ({ sura: +$('aySura').value, from: +$('ayFrom').value, to: +$('ayTo').value, taw: $('ayTaw').checked, bas: $('ayBas').checked, bn: $('ayBn').checked });
 $('ayGo').onclick = async () => {
-  const opt = { sura: +$('aySura').value, from: +$('ayFrom').value, to: +$('ayTo').value, taw: $('ayTaw').checked, bas: $('ayBas').checked, bn: $('ayBn').checked };
   $('ayGo').disabled = true; $('ayInfo').textContent = 'শুনে মেলানো হচ্ছে…';
   try {
-    const r = await autoAyat(opt);
-    $('ayInfo').textContent = `${bnDigits(r.n)}টি অংশ বসানো হয়েছে (তেলাওয়াতে ${bnDigits(r.segs)}টি বিরতি-অংশ পাওয়া গেছে)। চালিয়ে দেখুন; কোনোটা আগে-পরে হলে টাইমলাইনে ক্লিপের কিনারা টেনে ঠিক করুন।`;
-    toast('আয়াত বসানো হয়েছে');
+    const r = await autoAyat(ayOpt());
+    $('ayInfo').textContent = r.rough
+      ? `${bnDigits(r.n)}টি অংশ বসানো হয়েছে, তবে বিরতিগুলো আয়াতের সাথে পুরোপুরি মেলেনি, তাই সময় আন্দাজে ভাগ করা হয়েছে। সূরা ও আয়াতের সংখ্যা ঠিক আছে কিনা দেখুন, অথবা নিচের "ট্যাপ করে বসান" দিয়ে নিজে মিলিয়ে নিন।`
+      : `${bnDigits(r.n)}টি অংশ বসানো হয়েছে (তেলাওয়াতে ${bnDigits(r.segs)}টি বিরতি-অংশ পাওয়া গেছে)। চালিয়ে দেখুন; কোথাও আগে-পরে হলে ক্লিপের কিনারা টেনে ঠিক করুন।`;
+    toast(r.rough ? 'আয়াত আন্দাজে বসানো হয়েছে, একবার মিলিয়ে দেখুন' : 'আয়াত বসানো হয়েছে');
   } catch (e) {
     console.error(e);
-    $('ayInfo').textContent = e.message === 'nosound' ? 'টাইমলাইনে তেলাওয়াতের অডিও পাওয়া যায়নি। আগে অডিও বা ভিডিও যোগ করুন।' : 'মেলানো গেল না। আয়াতের সংখ্যা ঠিক আছে কিনা দেখুন।';
+    $('ayInfo').textContent = e.message === 'nosound' ? 'টাইমলাইনে তেলাওয়াতের অডিও পাওয়া যায়নি, অথবা অডিওটা মিউট করা। আগে অডিও বা ভিডিও যোগ করুন।' : 'মেলানো গেল না। নিচের "ট্যাপ করে বসান" দিয়ে নিজে মিলিয়ে নিন।';
   } finally { $('ayGo').disabled = false; }
 };
+// tap mode: the recitation plays and the user taps at the start of each ayah
+let tap = null;
+function tapLabel() { if (!tap) return; const it = tap.items[tap.i]; $('ayTap').textContent = it ? `👆 এখন শুরু: ${tap.i + 1}/${tap.items.length} (চাপুন বা N)` : 'শেষ করুন'; $('ayInfo').textContent = it ? 'পরের অংশ: ' + it.ar.slice(0, 60) : 'সব অংশ নেওয়া হয়েছে। "শেষ" চাপুন বা তেলাওয়াত শেষ হলে থামান।'; }
+async function tapStart() {
+  const items = await ayItems(ayOpt());
+  tap = { items, t: [], i: 0, bn: $('ayBn').checked }; $('ayTapEnd').hidden = false;
+  if (!pv.isPlaying()) { if (st.t >= contentDuration() - .5) pv.seek(0); pv.play(); }
+  tapLabel(); toast('প্রতিটা আয়াত শুরু হওয়ার মুহূর্তে বোতাম বা N চাপুন।', 6000);
+}
+function tapMark() { if (!tap) return tapStart(); if (tap.i < tap.items.length) { tap.t.push(st.t); tap.i++; } tapLabel(); if (tap.i >= tap.items.length) $('ayTap').textContent = '✓ শেষ'; }
+async function tapEnd() {
+  if (!tap) return; const T = tap; tap = null; $('ayTapEnd').hidden = true; $('ayTap').textContent = '👆 ট্যাপ করে বসান'; pv.pause && pv.pause();
+  if (!T.t.length) { $('ayInfo').textContent = 'কোনো ট্যাপ নেওয়া হয়নি।'; return; }
+  const items = T.items.slice(0, T.t.length), end = Math.max(st.t, T.t[T.t.length - 1] + 2);
+  const tm = items.map((_, i) => ({ s: T.t[i] + .15, e: (i + 1 < T.t.length ? T.t[i + 1] : end) }));
+  await placeAyat(items, tm, T.bn);
+  $('ayInfo').textContent = `${bnDigits(items.length)}টি অংশ আপনার ট্যাপ অনুযায়ী বসানো হয়েছে।`; toast('আয়াত বসানো হয়েছে');
+}
+$('ayTap').onclick = () => { if (!tap) tapStart(); else if (tap.i >= tap.items.length) tapEnd(); else tapMark(); };
+$('ayTapEnd').onclick = () => tapEnd();
+document.addEventListener('keydown', e => { if (tap && (e.key === 'n' || e.key === 'N') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) { e.preventDefault(); tapMark(); } });
 
 // ---------- voice recording ----------
 let rec = null;
@@ -1807,4 +1852,4 @@ $('overlay').addEventListener('pointerdown', e => {
   c.key.color = '#' + [R, G, B].map(v => Math.round(v / 25).toString(16).padStart(2, '0')).join('');
   commit('clips'); pv.draw(); renderInspector(true); toast(`পর্দার রং তোলা হয়েছে (${c.key.color})`);
 }, true);
-Object.assign(window.__app, { makePip, toggleKey, autoKey });
+Object.assign(window.__app, { makePip, toggleKey, autoKey, tapStart, tapMark, tapEnd });

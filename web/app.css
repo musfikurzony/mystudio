@@ -304,3 +304,5 @@ body.light #awave{background:radial-gradient(ellipse at 50% 40%,#ffffff,#e3dcec)
 .tplc svg{width:100%;height:66px;display:block;border-radius:6px}.tplc b{font-size:13.5px;line-height:1.2}.tplc small{color:var(--mute);font-size:11.5px;line-height:1.25}
 .tplc .x{position:absolute;top:4px;right:4px;width:22px;height:22px;border-radius:6px;border:0;background:#0008;color:#fff;font-size:12px;display:grid;place-items:center;padding:0;min-height:0}
 #empty .tbtn{pointer-events:auto}
+
+.preset{position:relative}.preset.mine{border-color:var(--acc2,#f2c14e)}.preset .x{position:absolute;top:4px;right:6px;font-size:11px;opacity:.6;padding:2px 4px}.preset .x:hover{opacity:1;color:#ff6b6b}

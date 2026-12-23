@@ -6,10 +6,18 @@ import { buildAfx, afxActive } from './fxchain.js';
 export const ENH_PRESETS = {
   natural: { n: 'প্রাকৃতিক', s: { gate: 20, hp: 70, body: 0, mud: -1.5, pres: 1.5, air: 1, comp: 30, drive: 0, rev: 18, size: 1.6, pre: 20, echo: 0, etime: 300 } },
   studio: { n: 'স্টুডিও', s: { gate: 35, hp: 80, body: 0, mud: -2.5, pres: 2.5, air: 1.5, comp: 45, drive: 0, rev: 32, size: 2.2, pre: 30, echo: 0, etime: 300 } },
+  tajweed: { n: 'তাজবিদ স্পষ্ট', d: 'প্রতিটা হরফ পরিষ্কার, হালকা প্রতিধ্বনি', s: { gate: 40, hp: 90, body: 1, mud: -3.5, pres: 4.5, air: 2.5, comp: 55, drive: 15, rev: 22, size: 1.5, pre: 20, echo: 0, etime: 300 } },
+  mehrab: { n: 'মিহরাব (কাছের, উষ্ণ)', d: 'ইমামের পেছনে দাঁড়িয়ে শোনার মতো', s: { gate: 35, hp: 80, body: 2, mud: -2.5, pres: 2, air: 1, comp: 50, drive: 10, rev: 36, size: 1.9, pre: 25, echo: 0, etime: 300 } },
   masjid: { n: 'মসজিদ', s: { gate: 35, hp: 80, body: 0, mud: -2.5, pres: 2.5, air: 1.5, comp: 45, drive: 0, rev: 58, size: 3.6, pre: 40, echo: 0, etime: 320 } },
   bold: { n: 'ভরাট মাখরাজ (বোল্ড)', d: 'শক্ত, ভারী উচ্চারণ', s: { gate: 35, hp: 80, body: 3, mud: -2, pres: 4, air: 1.5, comp: 65, drive: 40, rev: 45, size: 3, pre: 40, echo: 0, etime: 320 } },
+  taraweeh: { n: 'রাতের তারাবিহ', d: 'নরম, গভীর, শান্ত', s: { gate: 35, hp: 75, body: 2, mud: -2, pres: 1.5, air: .5, comp: 45, drive: 0, rev: 62, size: 4.4, pre: 55, echo: 0, etime: 300 } },
+  dua: { n: 'কোমল দোয়া', d: 'আবেগময়, মোলায়েম', s: { gate: 30, hp: 70, body: 1.5, mud: -2, pres: 1, air: 2, comp: 40, drive: 0, rev: 50, size: 3.2, pre: 45, echo: 0, etime: 300 } },
   haram: { n: 'বড় গম্বুজ', s: { gate: 40, hp: 90, body: 0, mud: -3, pres: 3, air: 2, comp: 55, drive: 0, rev: 72, size: 5, pre: 60, echo: 8, etime: 380 } },
+  grand: { n: 'হারামের মতো বিশাল', d: 'অনেক বড় গম্বুজ, লম্বা প্রতিধ্বনি', s: { gate: 40, hp: 95, body: .5, mud: -3, pres: 3, air: 2, comp: 60, drive: 0, rev: 85, size: 6, pre: 80, echo: 12, etime: 450 } },
   system: { n: 'সাউন্ড সিস্টেম ইকো', s: { gate: 35, hp: 90, body: 0, mud: -3, pres: 3, air: 1.5, comp: 55, drive: 0, rev: 40, size: 2.6, pre: 30, echo: 35, etime: 300 } },
+  eidgah: { n: 'খোলা ময়দান (ঈদগাহ)', d: 'দূরের মাইকের মতো ইকো', s: { gate: 35, hp: 110, body: 0, mud: -3, pres: 3.5, air: 1, comp: 60, drive: 0, rev: 28, size: 2, pre: 20, echo: 45, etime: 520 } },
+  roomfix: { n: 'ঘরের গমগমে ভাব কমানো', d: 'ছোট ঘরে রেকর্ড করলে', s: { gate: 60, hp: 100, body: 1, mud: -5, pres: 3, air: 1.5, comp: 50, drive: 0, rev: 28, size: 2, pre: 30, echo: 0, etime: 300 } },
+  radio: { n: 'কুরআন রেডিও', d: 'সমান, শক্ত, রেডিওর মতো', s: { gate: 45, hp: 120, body: 2, mud: -3, pres: 4, air: .5, comp: 80, drive: 35, rev: 15, size: 1.2, pre: 10, echo: 0, etime: 300 } },
   podcast: { n: 'পডকাস্ট ক্লিয়ার', d: 'কথা ও ভয়েসওভার, প্রতিধ্বনি নেই', s: { gate: 50, hp: 100, body: 2, mud: -4, pres: 5, air: 3, comp: 75, drive: 25, rev: 0, size: 1.2, pre: 0, echo: 0, etime: 300 } },
 };
 export const ENH_CTL = [
