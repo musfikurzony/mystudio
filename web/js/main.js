@@ -233,6 +233,7 @@ function ayLines(text, font, size, maxLines, minSize) {
   }
 }
 export async function autoAyat({ sura, from, to, taw, bas, bn }) {
+  lastSura = sura;
   const verses = await loadSurah(sura); to = Math.min(to, verses.length); from = Math.max(1, Math.min(from, to));
   const items = [];
   if (taw) items.push({ ar: TAAWWUDH, bn: TAAWWUDH_BN });
@@ -255,11 +256,14 @@ export async function autoAyat({ sura, from, to, taw, bas, bn }) {
     const e = next - tm[i].e > 6 ? tm[i].e + 1.5 : next, dur = Math.max(.5, e - s);
     const A = ayLines(it.ar, 'Amiri Quran', 56, 3, 34), B = bn ? ayLines(it.bn, 'Kalpurush', 34, 3, 24) : null;
     const hA = A.n * A.size * 1.5 / 720, hB = B ? B.n * B.size * 1.35 / 720 : 0, gap = .04;
-    const top = Math.max(.06, .42 - (hA + gap + hB) / 2);
+    const sty = st.p.style || {}, top = Math.max(.06, Math.min(.94 - (hA + gap + hB), (sty.ayY ?? .42) - (hA + gap + hB) / 2));
     const base = { start: s, dur, x: .5, weight: 700, color: '#ffffff', strokeW: 0, stroke: '#000000', shadow: true, bg: '', bgA: .5, fadeIn: .3, fadeOut: .3, auto: true };
-    addClip(tAr, { ...base, ak: i, id: uid(), text: A.text, font: 'Amiri Quran', size: A.size, weight: 400, lineH: 1.6, y: top + hA / 2 });
-    if (B) addClip(tBn, { ...base, ak: i, id: uid(), text: B.text, font: 'Kalpurush', size: B.size, lineH: 1.35, y: top + hA + gap + hB / 2 });
+    const sb = { bg: sty.bg || '', bgA: sty.bgA ?? .5 }, shl = sty.hl ? { hl: sty.hl, hlColor: sty.hlColor, hlBox: !!sty.hlBox } : {};
+    const split = sty.bnY != null, cl = (v, h) => Math.max(.04 + h / 2, Math.min(.96 - h / 2, v));
+    addClip(tAr, { ...base, ...sb, ...shl, color: sty.arColor || '#ffffff', ak: i, id: uid(), text: A.text, font: 'Amiri Quran', size: A.size, weight: 400, lineH: 1.6, y: split ? cl(sty.ayY, hA) : top + hA / 2 });
+    if (B) addClip(tBn, { ...base, ...sb, color: sty.bnColor || '#ffffff', ak: i, id: uid(), text: B.text, font: 'Kalpurush', size: B.size, lineH: 1.35, y: split ? cl(sty.bnY, hB) : top + hA + gap + hB / 2 });
   });
+  if (st.p.tpl && TEMPLATES[st.p.tpl]?.title) tplTitle(TEMPLATES[st.p.tpl]);
   commit('all'); pv.draw();
   return { n: items.length, segs: segs.length, times: tm };
 }
@@ -1487,6 +1491,8 @@ function commands() {
   add('ভিডিও', '৯:১৬ শর্টস বানান (ঝাপসা পটভূমিসহ)', () => { makeVertical(); for (const tr of st.p.tracks) if (tr.kind === 'video') for (const c of tr.clips) c.fit = 'blur'; commit('all'); pv.resize(); pv.draw(); }, '', 'shorts reels vertical');
   add('ভিডিও', '৯:১৬ শর্টস বানান (পাশ কেটে ফ্রেম ভরা)', () => makeVertical(), '', 'shorts reels vertical crop');
   add('ভিডিও', 'থাম্বনেইল বানান', () => openTab('thumb'), '', 'thumbnail');
+  for (const [k, t] of Object.entries(TEMPLATES)) add('টেমপ্লেট', `টেমপ্লেট: ${t.l}`, () => applyTemplate({ ...t, key: k }), '', 'template');
+  for (const t of myTpls()) add('টেমপ্লেট', `টেমপ্লেট: ${t.l}`, () => applyTemplate(t), '', 'template');
   return L;
 }
 const askAi = async q => { try { await aiCommand(q); } catch (e) { console.warn(e); } };
@@ -1648,3 +1654,83 @@ function kfFollow() {
 }
 { let lt = -1; setInterval(() => { if (st.t !== lt) { lt = st.t; kfFollow(); } }, 120); }
 Object.assign(window.__app, { kfApplyPreset, kfSet });
+
+// ===================== project templates =====================
+import { TEMPLATES, tplSVG } from './templates.js';
+const myTpls = () => { try { return JSON.parse(localStorage.getItem('ts.tpls') || '[]'); } catch (e) { return []; } };
+function soundClips() { return st.p.tracks.filter(t => t.kind === 'audio' || t.kind === 'video').flatMap(t => t.clips.map(c => ({ t, c }))).filter(x => st.media[x.c.media]?.buffer || st.p.media[x.c.media]?.kind !== 'image'); }
+function applyTemplate(t) {
+  const p = st.p, old = p.style || {};
+  p.w = t.w; p.h = t.h; p.tpl = t.key;
+  const vids = p.tracks.filter(tr => tr.kind === 'video').flatMap(tr => tr.clips);
+  for (const c of vids) {
+    if (t.fit) c.fit = t.fit;
+    if (t.kf && !(c.kf && c.kf.length)) { kfApplyPreset(c, t.kf); Object.assign(c, kfValues(c, 0)); }
+    if (!t.kf && c.kf) { const v = kfValues(c, 0); delete c.kf; Object.assign(c, v); }
+  }
+  if (vids.length && t.fade) { const s = [...vids].sort((a, b) => a.start - b.start); s[0].fadeIn = Math.max(s[0].fadeIn || 0, t.fade); const L = s[s.length - 1]; L.fadeOut = Math.max(L.fadeOut || 0, t.fade); }
+  const sc = soundClips();
+  if (t.enh) for (const { c } of sc) { const keep = c.enh && c.enh.match ? { match: c.enh.match, mamt: c.enh.mamt } : {}; c.enh = typeof t.enh === 'string' ? { preset: t.enh, ...ENH_PRESETS[t.enh].s, ...keep } : { ...JSON.parse(JSON.stringify(t.enh)), ...keep }; }
+  if (t.audio && !vids.length) for (const { c } of sc) { c.fadeIn = Math.max(c.fadeIn || 0, t.fade); c.fadeOut = Math.max(c.fadeOut || 0, t.fade); }
+  // ducking: every audio track except the one with the most sound gets lowered under speech
+  const atr = p.tracks.filter(tr => tr.kind === 'audio' && tr.clips.length);
+  if (t.duck && atr.length) {
+    const vidVoice = vids.some(c => (c.vol ?? 1) > 0 && st.media[c.media]?.buffer);
+    // speech has pauses, music does not: the track with the most quiet moments is the voice
+    const quiet = tr => { let q = 0, n = 0; for (const c of tr.clips) { const pk = st.media[c.media]?.peaks; if (!pk) continue; const a = pk.p, i0 = Math.floor((c.in || 0) * pk.perSec), i1 = Math.min(a.length, i0 + Math.floor(c.dur * pk.perSec)); let mx = 0; for (let i = i0; i < i1; i++) if (a[i] > mx) mx = a[i]; for (let i = i0; i < i1; i++) { n++; if (a[i] < mx * .12) q++; } } return n ? q / n : 0; };
+    let main = null; if (!vidVoice && atr.length > 1) { let best = -1; for (const tr of atr) { const q = quiet(tr); if (q > best + .02) { best = q; main = tr; } } }
+    for (const tr of atr) if (vidVoice ? true : tr !== main) tr.duck = t.duck; else delete tr.duck;
+  }
+  // style for ayat: existing automatic ayat change now, later ones follow p.style
+  p.style = t.style ? { ...t.style } : null;
+  if (t.style) {
+    const dy = (t.style.ayY ?? .42) - (old.ayY ?? .42);
+    for (const tr of p.tracks) if (tr.kind === 'text') for (const c of tr.clips) {
+      if (!c.auto) continue;
+      const isAr = tr.auto === 'ar';
+      c.color = isAr ? t.style.arColor : t.style.bnColor; c.bg = t.style.bg || ''; c.bgA = t.style.bgA ?? .5;
+      if (t.style.bnY != null) c.y = isAr ? t.style.ayY : t.style.bnY; else if (old.bnY != null) c.y = (t.style.ayY ?? .42) + (isAr ? -.07 : .09); else c.y = Math.max(.05, Math.min(.95, c.y + dy));
+      if (isAr) { if (t.style.hl) Object.assign(c, { hl: t.style.hl, hlColor: t.style.hlColor, hlBox: !!t.style.hlBox }); else delete c.hl; }
+    }
+  }
+  if (t.title) tplTitle(t);
+  pv.resize(); commit('all'); pv.refresh(); pv.draw(); fit(); renderTplGrid();
+  const tips = [];
+  if (!vids.length && !t.audio) tips.push('এখন ভিডিও বা ছবি যোগ করুন');
+  if (t.style && !p.tracks.some(tr => tr.auto)) tips.push('"লেখা" প্যানেল থেকে আয়াত বসালে এই ধরনেই বসবে');
+  if (t.audio) tips.push('এক্সপোর্টে MP3 বা WAV বেছে নিন');
+  toast(`"${t.l}" টেমপ্লেট বসানো হয়েছে।${tips.length ? ' ' + tips.join('। ') + '।' : ''}`, 6000);
+}
+function tplTitle(t) {
+  const p = st.p, sa = lastSura && ayIdx && ayIdx[lastSura - 1], name = sa ? `سُورَةُ ${sa.ar}` : (p.name && p.name !== 'নতুন প্রজেক্ট' ? p.name : '');
+  if (!name) return;
+  const font = sa ? 'Amiri Quran' : 'Kalpurush', ex = p.tracks.flatMap(tr => tr.clips).find(c => c.tplTitle); if (ex) { ex.text = name; ex.font = font; return; }
+  placeOnFreeTrack('text', { ...baseText(), start: 0, dur: Math.min(6, Math.max(2, projectDuration() || 6)), text: name, font, weight: sa ? 400 : 700, size: 64, color: t.style?.hlColor || '#f2c14e', y: .12, shadow: true, strokeW: 1.5, fadeIn: .8, fadeOut: .8, tplTitle: true });
+}
+function captureTemplate(name) {
+  const p = st.p, v = p.tracks.filter(tr => tr.kind === 'video').flatMap(tr => tr.clips)[0], s = soundClips()[0]?.c;
+  const ar = p.tracks.find(tr => tr.auto === 'ar')?.clips[0] || p.tracks.filter(tr => tr.kind === 'text').flatMap(tr => tr.clips).find(c => /[\u0600-\u06FF]/.test(c.text || ''));
+  const bn = p.tracks.find(tr => tr.auto === 'bn')?.clips[0];
+  const split = bn && Math.abs(bn.y - ar.y) > .35, style = ar ? { ayY: split ? ar.y : bn ? (ar.y + bn.y) / 2 : ar.y, ...(split ? { bnY: bn.y } : {}), arColor: ar.color || '#ffffff', bnColor: bn?.color || '#ffffff', hl: ar.hl || '', hlColor: ar.hlColor || '#f2c14e', hlBox: !!ar.hlBox, bg: ar.bg || '', bgA: ar.bgA ?? .5 } : (p.style || null);
+  return { key: 'my' + Date.now().toString(36), mine: true, l: name, d: `${bnum(p.w)}×${bnum(p.h)} · নিজের`, w: p.w, h: p.h, fit: v?.fit, kf: v?.kf?.length ? 'zoomIn' : '', enh: s?.enh ? JSON.parse(JSON.stringify(s.enh)) : '', fade: v?.fadeIn || s?.fadeIn || 0, style, audio: !v };
+}
+function renderTplGrid() {
+  const card = (t, i) => `<button class="tplc${st.p.tpl === t.key ? ' on' : ''}" data-k="${t.key}" title="${esc(t.d)}">${tplSVG(t)}<b>${esc(t.l)}</b><small>${esc(t.d)}</small>${t.mine ? `<span class="x" data-del="${t.key}" role="button" aria-label="মুছুন">✕</span>` : ''}</button>`;
+  $('tplGrid').innerHTML = Object.entries(TEMPLATES).map(([k, t]) => card({ ...t, key: k })).join('');
+  const mine = myTpls(); $('tplMine').innerHTML = mine.length ? `<b class="hint" style="display:block;margin:6px 0 0">নিজের টেমপ্লেট</b><div class="tplgrid">${mine.map(card).join('')}</div>` : '';
+}
+for (const el of ['tplGrid', 'tplMine']) $(el).onclick = async e => {
+  const d = e.target.closest('[data-del]'); if (d) { e.stopPropagation(); const m = myTpls().filter(x => x.key !== d.dataset.del); localStorage.setItem('ts.tpls', JSON.stringify(m)); renderTplGrid(); return toast('টেমপ্লেট মুছে ফেলা হয়েছে'); }
+  const b = e.target.closest('.tplc'); if (!b) return; const k = b.dataset.k;
+  const t = TEMPLATES[k] ? { ...TEMPLATES[k], key: k } : myTpls().find(x => x.key === k); if (!t) return;
+  if (st.p.tpl && st.p.tpl !== k && projectDuration() > 0 && !await confirmBox(`প্রজেক্টের মাপ আর সাউন্ড "${t.l}" অনুযায়ী বদলে যাবে। পছন্দ না হলে "আগের মতো" চাপলেই ফিরবে। বসাবেন?`)) return;
+  applyTemplate(t);
+};
+$('tplSave').onclick = () => {
+  const name = prompt('টেমপ্লেটের নাম দিন', `আমার স্টাইল ${bnum(myTpls().length + 1)}`); if (!name) return;
+  const m = myTpls(); m.push(captureTemplate(name.slice(0, 40))); localStorage.setItem('ts.tpls', JSON.stringify(m)); renderTplGrid();
+  toast(`"${name}" টেমপ্লেট রাখা হয়েছে। পরের প্রজেক্টে এক চাপে একই মাপ, সাউন্ড আর আয়াতের ধরন পাবেন।`, 5000);
+};
+$('emptyTpl').onclick = e => { e.stopPropagation(); openTab('project'); };
+renderTplGrid();
+Object.assign(window.__app, { applyTemplate: k => applyTemplate(TEMPLATES[k] ? { ...TEMPLATES[k], key: k } : myTpls().find(x => x.key === k)), captureTemplate, autoAyat, TEMPLATES });

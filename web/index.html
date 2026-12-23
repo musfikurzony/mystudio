@@ -146,6 +146,12 @@
       <div id="anaOut"></div>
     </section>
     <section class="tabp" id="tab-project" hidden>
+      <div class="sec tplsec"><b>📐 প্রজেক্ট টেমপ্লেট</b>
+        <p class="hint">একটা চাপে পুরো প্রজেক্টের মাপ, সাউন্ড, আয়াতের লেখার ধরন আর নড়াচড়া বসে যাবে। আগে ভিডিও/অডিও দিন, বা আগে টেমপ্লেট বেছে পরে ফাইল দিন।</p>
+        <div id="tplGrid" class="tplgrid"></div>
+        <div id="tplMine"></div>
+        <button class="wide" id="tplSave">⭐ এই প্রজেক্টের স্টাইল নিজের টেমপ্লেট হিসেবে রাখুন</button>
+      </div>
       <div id="projForm" class="form"></div>
       <button class="wide danger" id="bNew">নতুন প্রজেক্ট শুরু করুন</button>
       <p class="hint">প্রজেক্ট আর ফাইল এই ব্রাউজারেই স্বয়ংক্রিয়ভাবে সেভ থাকে, কোথাও আপলোড হয় না।</p>
@@ -155,7 +161,7 @@
   <main id="stageWrap">
     <div id="stage"><canvas id="view"></canvas><canvas id="overlay"></canvas>
       <canvas id="awave" hidden aria-label="অডিওর ওয়েভফর্ম"></canvas>
-      <div id="empty" class="empty"><b>শুরু করতে একটা ভিডিও বা অডিও যোগ করুন</b><span>ফাইল এখানে ছেড়ে দিলেও হবে</span></div>
+      <div id="empty" class="empty"><b>শুরু করতে একটা ভিডিও বা অডিও যোগ করুন</b><span>ফাইল এখানে ছেড়ে দিলেও হবে</span><button id="emptyTpl" class="tbtn" style="margin-top:12px">📐 টেমপ্লেট বেছে শুরু করুন</button></div>
     </div>
     <div class="transport">
       <button id="bStart" class="ibtn" title="শুরুতে (Home)"><svg viewBox="0 0 24 24"><path d="M6 5v14M19 5L9 12l10 7z"/></svg></button>
