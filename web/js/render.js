@@ -37,6 +37,8 @@ export function visualRect(c, W, H) {
 }
 export function fxRect(c, W, H) { return { x: c.x * W, y: c.y * H, w: c.w * W, h: c.h * H }; }
 
+import { kfAt } from './kf.js';
+import { wordTimes } from './words.js';
 const isArabic = s => /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(s);
 
 export function textLayout(ctx, c, W, H) {
@@ -51,17 +53,38 @@ export function textLayout(ctx, c, W, H) {
 }
 
 function drawText(ctx, c, t, W, H) {
-  const L = textLayout(ctx, c, W, H), a = fadeAlpha(c, t);
+  const L = textLayout(ctx, c, W, H), a = fadeAlpha(c, t) * (c.opacity ?? 1);
   if (a <= 0) return;
   ctx.save(); ctx.globalAlpha = a;
-  ctx.direction = isArabic(c.text || '') ? 'rtl' : 'ltr';
+  const rtl = isArabic(c.text || ''); ctx.direction = rtl ? 'rtl' : 'ltr';
   if (c.bg) { ctx.fillStyle = c.bg; ctx.globalAlpha = a * (c.bgA ?? .5); const r = L.size * .25, b = L.box; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(b.x, b.y, b.w, b.h, r) : ctx.rect(b.x, b.y, b.w, b.h); ctx.fill(); ctx.globalAlpha = a; }
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  if (c.shadow) { ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = L.size * .25; ctx.shadowOffsetY = L.size * .06; }
+  const shadow = () => { if (c.shadow) { ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = L.size * .25; ctx.shadowOffsetY = L.size * .06; } };
+  shadow();
+  const put = (str, x, y, col) => {
+    if (c.strokeW > 0) { ctx.lineJoin = 'round'; ctx.strokeStyle = c.stroke || '#000'; ctx.lineWidth = c.strokeW * L.size / 24; ctx.strokeText(str, x, y); }
+    ctx.fillStyle = col; ctx.fillText(str, x, y);
+  };
+  if (!c.hl) { L.lines.forEach((ln, i) => put(ln, L.cx, L.cy - L.totalH / 2 + L.lh * (i + .5), c.color || '#fff')); ctx.restore(); return; }
+  // word by word: 'color' = the spoken word lights up, 'sweep' = karaoke fill, 'build' = words appear
+  const wt = wordTimes(c), hc = c.hlColor || '#f2c14e', sp = ctx.measureText(' ').width; let wi = 0;
   L.lines.forEach((ln, i) => {
-    const y = L.cy - L.totalH / 2 + L.lh * (i + .5);
-    if (c.strokeW > 0) { ctx.lineJoin = 'round'; ctx.strokeStyle = c.stroke || '#000'; ctx.lineWidth = c.strokeW * L.size / 24; ctx.strokeText(ln, L.cx, y); }
-    ctx.fillStyle = c.color || '#fff'; ctx.fillText(ln, L.cx, y);
+    const y = L.cy - L.totalH / 2 + L.lh * (i + .5), ws = ln.split(/\s+/).filter(Boolean), wd = ws.map(w => ctx.measureText(w).width);
+    const tot = wd.reduce((x, v) => x + v, 0) + sp * Math.max(0, ws.length - 1);
+    let x = rtl ? L.cx + tot / 2 : L.cx - tot / 2;
+    ctx.textAlign = rtl ? 'right' : 'left';
+    ws.forEach((w, j) => {
+      const T = wt[wi++] || { s: 0, e: 0 }, now = t >= T.s && t < T.e, past = t >= T.e;
+      let col = c.color || '#fff', al = 1;
+      if (c.hl === 'color') col = now ? hc : col;
+      else if (c.hl === 'sweep') col = now || past ? hc : col;
+      else if (c.hl === 'build') { al = t < T.s ? 0 : Math.min(1, (t - T.s) / .18); col = now ? hc : col; }
+      if (al > 0) {
+        if (now && c.hlBox) { ctx.save(); ctx.shadowColor = 'transparent'; ctx.globalAlpha = a * .85; ctx.fillStyle = c.hlBoxColor || 'rgba(0,0,0,.55)'; const bx = rtl ? x - wd[j] : x, pd = L.size * .14; ctx.beginPath(); ctx.roundRect ? ctx.roundRect(bx - pd, y - L.size * .62, wd[j] + pd * 2, L.size * 1.24, L.size * .2) : ctx.rect(bx - pd, y - L.size * .62, wd[j] + pd * 2, L.size * 1.24); ctx.fill(); ctx.restore(); shadow(); }
+        ctx.globalAlpha = a * al; put(w, x, y, col);
+      }
+      x += (rtl ? -1 : 1) * (wd[j] + sp);
+    });
   });
   ctx.restore();
 }
@@ -206,6 +229,7 @@ export function lookFilter(c) {
   return a.filter(Boolean).join(' ');
 }
 function drawVid(ctx, c, t, gv, W, H, o = {}) {
+  c = kfAt(c, t);
   const src = gv(c, srcTime(c, t)); if (!src) return;
   const r = visualRect(c, W, H); if (!r) return;
   const tt = Math.max(c.start, Math.min(c.start + c.dur - 1e-3, t));
@@ -267,9 +291,9 @@ export function drawFrame(ctx, t, getVisual) {
       if (tr.kind === 'video') {
         if (busy.has(c.id)) continue;
         drawVid(ctx, c, t, getVisual, W, H);
-      } else if (tr.kind === 'text') drawText(ctx, c, t, W, H);
+      } else if (tr.kind === 'text') drawText(ctx, kfAt(c, t), t, W, H);
       else if (tr.kind === 'fx') applyFx(ctx, c, t, W, H);
-      else if (tr.kind === 'gfx') drawGfx(ctx, c, t, W, H);
+      else if (tr.kind === 'gfx') drawGfx(ctx, kfAt(c, t), t, W, H);
     }
   }
   ctx.restore();

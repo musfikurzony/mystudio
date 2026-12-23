@@ -34,7 +34,9 @@ export function emit(what = 'all') { for (const fn of listeners) fn(what); }
 // ---------- undo / redo ----------
 const undoStack = [], redoStack = [];
 let lastSnap = JSON.stringify(st.p);
+export const beforeCommit = [];
 export function commit(what = 'all') {
+  for (const f of beforeCommit) try { f(what); } catch (e) { console.warn(e); }
   const now = JSON.stringify(st.p);
   if (now !== lastSnap) {
     undoStack.push(lastSnap); if (undoStack.length > 200) undoStack.shift();

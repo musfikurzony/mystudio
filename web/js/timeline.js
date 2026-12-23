@@ -88,7 +88,7 @@ function clipHTML(tr, c) {
   const xfb = tr.kind === 'audio' && c.xf > 0 && prevTouching(tr, c) ? `<i class="xfb" title="ক্রসফেড">⤫</i>` : '';
   const trb = tr.kind === 'video' && c.tr && TRANS[c.tr.type] && prevTouching(tr, c) ? `<i class="trb" title="${TRANS[c.tr.type]}">${TRANS_ICON[c.tr.type]}</i>` : '';
   return `<div class="clip k-${tr.kind}${sel}" data-clip="${c.id}" style="left:${left}px;width:${w}px;${style}" title="${label}">
-    ${trb}${xfb}${body}${fades}<span class="lbl">${label}</span><b class="h l" data-h="l"></b><b class="h r" data-h="r"></b></div>`;
+    ${trb}${xfb}${body}${fades}${(c.kf || []).map(k => `<i class="kfd" style="left:${k.t * st.pps}px"></i>`).join('')}<span class="lbl">${label}</span><b class="h l" data-h="l"></b><b class="h r" data-h="r"></b></div>`;
 }
 
 function drawWave(cv) {

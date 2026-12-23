@@ -1,6 +1,6 @@
 // App wiring: panels, inspector, preview overlay, keyboard, export dialog.
 import {
-  st, scheduleSave, saveMediaBlob, onChange, commit, emit, undo, redo, canUndo, canRedo, uid, findClip, removeClip, splitClip, addClip, mkTrack, insertTrack,
+  st, scheduleSave, saveMediaBlob, beforeCommit, onChange, commit, emit, undo, redo, canUndo, canRedo, uid, findClip, removeClip, splitClip, addClip, mkTrack, insertTrack,
   projectDuration, contentDuration, newProject, resetHistory, loadSaved, clearSaved, saveNow, clipKind, accepts, freeStart, KIND_NAMES
 } from './state.js';
 import { importFile, restoreMedia, mediaDur, audioCtx, decodeAudio } from './media.js';
@@ -627,6 +627,8 @@ function renderInspector(force) {
       studioFields(c, f.track, fields);
     }
   }
+  if (kind === 'text') wordFields(c, fields);
+  if (kind === 'video' || kind === 'text' || kind === 'gfx') kfFields(c, fields);
   const timeF = [{ t: 'head', l: 'সময়' },
   { t: 'pair', f: [{ t: 'num', l: 'শুরু (সেকেন্ড)', min: 0, step: .1, ...P('start', 0) }, { t: 'num', l: 'দৈর্ঘ্য (সেকেন্ড)', min: .1, step: .1, get: () => c.dur, set: v => { const mx = c.in !== undefined ? ((st.p.media[c.media]?.duration ?? Infinity) - c.in) / (c.speed || 1) : Infinity; c.dur = Math.max(.1, Math.min(v, mx)); } }] },
   { t: 'pair', f: [{ t: 'num', l: 'ধীরে আসা (সে)', min: 0, step: .1, ...P('fadeIn', 0) }, { t: 'num', l: 'ধীরে যাওয়া (সে)', min: 0, step: .1, ...P('fadeOut', 0) }] },
@@ -634,7 +636,7 @@ function renderInspector(force) {
   const all = [...fields, ...timeF];
   body.innerHTML = `<h2>${title}</h2><p class="hint">${KIND_NAMES[kind]} লেয়ার · ${esc(f.track.name)}</p><div class="form">${formHTML(all, 'f')}</div>`;
   bindForm(all, 'f', (final, fld) => {
-    const structural = fld && (fld.structural || fld.l === 'আসার সময়' || fld.l === 'থাকার সময়' || fld.l === 'যাওয়ার সময়' || fld.l === 'প্রিসেট' || fld.l === 'ধরন' || fld.l === 'গতি (স্পিড)' || /^ক্রপ/.test(fld.l) || fld.l === 'পেছনে বক্স');
+    const structural = fld && (fld.structural || fld.l === 'শব্দ ধরে হাইলাইট' || fld.l === 'আসার সময়' || fld.l === 'থাকার সময়' || fld.l === 'যাওয়ার সময়' || fld.l === 'প্রিসেট' || fld.l === 'ধরন' || fld.l === 'গতি (স্পিড)' || /^ক্রপ/.test(fld.l) || fld.l === 'পেছনে বক্স');
     if (final) { commit('clips'); if (kind === 'audio' || kind === 'video') pv.refresh(); if (structural) renderInspector(true); }
     else live();
     if (fld && /শুরু|দৈর্ঘ্য|ধীরে|লেখা/.test(fld.l)) renderTL();
@@ -1597,3 +1599,52 @@ onChange(() => requestAnimationFrame(drawAudioView));
 new ResizeObserver(() => drawAudioView()).observe($('stage'));
 { let last = -1; (function loop() { if (!awave.hidden && st.t !== last) { last = st.t; drawAudioView(); } requestAnimationFrame(loop); })(); }
 Object.assign(window.__app, { drawAudioView });
+
+// ===================== word-by-word captions & keyframes =====================
+import { KF_PRESETS, kfSet, kfNear, kfValues, kfApplyPreset, kfKind, KF_PROPS } from './kf.js';
+const HL_MODES = [['', 'বন্ধ'], ['color', 'যে শব্দ পড়া হচ্ছে সেটা রঙিন'], ['sweep', 'কারাওকে: পড়া শব্দগুলো রঙিন হতে থাকে'], ['build', 'শব্দ একটা একটা করে আসে']];
+function wordFields(c, fields) {
+  const P = (k, d) => ({ get: () => c[k] ?? d, set: v => c[k] = v });
+  fields.push({ t: 'range', l: 'স্বচ্ছতা', min: 0, max: 1, step: .01, ...P('opacity', 1), fmt: v => Math.round(v * 100), u: '%' },
+    { t: 'head', l: '✨ শব্দ ধরে ক্যাপশন' },
+    { t: 'sel', l: 'শব্দ ধরে হাইলাইট', o: HL_MODES, get: () => c.hl || '', set: v => { if (v) c.hl = v; else delete c.hl; } });
+  if (!c.hl) { fields.push({ t: 'hint', l: 'তেলাওয়াতের সাথে সাথে আয়াতের শব্দগুলো একটা একটা করে রঙিন হবে। দর্শক বুঝতে পারবে এখন কোন শব্দ পড়া হচ্ছে।' }); return; }
+  fields.push({ t: 'pair', f: [{ t: 'color', l: 'হাইলাইটের রং', ...P('hlColor', '#f2c14e') }, { t: 'chk', l: 'শব্দের পেছনে বক্স', ...P('hlBox', false) }] },
+    { t: 'chk', l: 'শব্দের সময় তেলাওয়াত শুনে মেলান (বিরতিতে থামবে)', get: () => c.hlAudio !== false, set: v => { if (v) delete c.hlAudio; else c.hlAudio = false; } },
+    { t: 'pair', f: [{ t: 'range', l: 'শুরুতে দেরি', min: 0, max: 3, step: .05, u: ' সে', ...P('hlLead', 0) }, { t: 'range', l: 'শেষের আগে থামা', min: 0, max: 3, step: .05, u: ' সে', ...P('hlTail', .3) }] },
+    { t: 'btns', b: [['সব লেখায় একই হাইলাইট দিন', () => { let n = 0; for (const tr of st.p.tracks) if (tr.kind === 'text') for (const x of tr.clips) if (x !== c) { for (const k of ['hl', 'hlColor', 'hlBox', 'hlAudio', 'hlLead', 'hlTail']) { if (c[k] === undefined) delete x[k]; else x[k] = c[k]; } n++; } commit('clips'); pv.draw(); toast(`আরো ${bnum(n)}টি লেখায় একই হাইলাইট দেওয়া হয়েছে`); }]] },
+    { t: 'hint', l: 'হাইলাইট আগে বা পরে চললে "শুরুতে দেরি" আর "শেষের আগে থামা" দিয়ে মিলিয়ে নিন। চালিয়ে দেখুন।' });
+}
+const kfLabel = t => bnum(t.toFixed(1)) + ' সে';
+function kfFields(c, fields) {
+  const rel = st.t - c.start, inside = rel >= -1e-3 && rel <= c.dur + 1e-3, here = inside && kfNear(c, rel), n = (c.kf || []).length;
+  fields.push({ t: 'head', l: '◆ কিফ্রেম অ্যানিমেশন (নড়াচড়া)' });
+  if (!n) fields.push({ t: 'hint', l: 'প্লেহেড এক জায়গায় রেখে "এখানে কিফ্রেম দিন" চাপুন। তারপর প্লেহেড সরিয়ে জায়গা, আকার বা স্বচ্ছতা বদলান। মাঝের সময়ে ক্লিপ নিজে থেকে ধীরে ধীরে বদলাবে। অথবা নিচের তৈরি নড়াচড়া থেকে একটা বেছে নিন।' });
+  else fields.push({ t: 'hint', l: `${bnum(n)}টি কিফ্রেম আছে। প্লেহেড যেখানে থাকে, সেখানে কিছু বদলালে নিজে থেকে কিফ্রেম বসে বা বদলায়।` });
+  fields.push({ t: 'btns', b: [
+    [here ? '◆ এই কিফ্রেম মুছুন' : '◆ এখানে কিফ্রেম দিন', () => { if (!inside) return toast('প্লেহেড এই ক্লিপের ভেতরে আনুন।'); if (here) { c.kf.splice(c.kf.indexOf(here), 1); Object.assign(c, kfValues(c, rel)); } else kfSet(c, rel); if (c.kf && !c.kf.length) delete c.kf; commit('clips'); renderInspector(true); pv.draw(); renderTL(); }],
+    ...(n ? [['সব কিফ্রেম মুছুন', () => { const v = kfValues(c, st.t - c.start); delete c.kf; Object.assign(c, v); commit('clips'); renderInspector(true); pv.draw(); renderTL(); }]] : [])] });
+  if (n) {
+    fields.push({ t: 'btns', b: c.kf.map((k, i) => [`${here === k ? '◆' : '◇'} ${kfLabel(k.t)}`, () => { pv.seek(c.start + k.t); }]) },
+      { t: 'sel', l: 'বদলানোর ধরন', o: [['', 'নরম (ধীরে শুরু, ধীরে থামা)'], ['lin', 'সমান গতিতে']], get: () => c.kfEase || '', set: v => { if (v) c.kfEase = v; else delete c.kfEase; } });
+  }
+  fields.push({ t: 'sel', l: 'তৈরি নড়াচড়া', o: [['', 'বেছে নিন…'], ...Object.entries(KF_PRESETS).map(([k, p]) => [k, p.l])], get: () => '', set: v => { if (v) { kfApplyPreset(c, v); Object.assign(c, kfValues(c, Math.max(0, Math.min(c.dur, st.t - c.start)))); queueMicrotask(() => { renderInspector(true); renderTL(); pv.draw(); }); toast(`"${KF_PRESETS[v].l}" দেওয়া হয়েছে। চালিয়ে দেখুন।`); } }, structural: true });
+}
+// editing a keyframed clip writes the change into the keyframe at the playhead (or makes one)
+let kfQuiet = false;
+beforeCommit.push(() => {
+  if (kfQuiet) return; const f = st.sel && findClip(st.sel); if (!f || !f.clip.kf || !f.clip.kf.length) return;
+  const c = f.clip, rel = st.t - c.start; if (rel < -1e-3 || rel > c.dur + 1e-3) return;
+  const props = KF_PROPS[kfKind(c)] || [], v = kfValues(c, rel);
+  if (props.some(p => typeof c[p] === 'number' && Math.abs((c[p]) - (v[p] ?? c[p])) > 1e-6)) kfSet(c, rel);
+});
+// when the playhead moves, show the selected clip's values at that moment
+function kfFollow() {
+  if (pv.isPlaying()) return; const f = st.sel && findClip(st.sel); if (!f || !f.clip.kf || !f.clip.kf.length) return;
+  const c = f.clip, rel = Math.max(0, Math.min(c.dur, st.t - c.start)), v = kfValues(c, rel);
+  let ch = false; for (const [k, x] of Object.entries(v)) if (Math.abs((c[k] ?? 0) - x) > 1e-6) { c[k] = x; ch = true; }
+  const key = c.id + ':' + rel.toFixed(2);
+  if (ch || kfFollow.k !== key) { kfFollow.k = key; drawOverlay(); if (!$('insp').contains(document.activeElement)) renderInspector(true); }
+}
+{ let lt = -1; setInterval(() => { if (st.t !== lt) { lt = st.t; kfFollow(); } }, 120); }
+Object.assign(window.__app, { kfApplyPreset, kfSet });
