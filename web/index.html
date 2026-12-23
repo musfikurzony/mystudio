@@ -16,26 +16,25 @@
 <body>
 <div id="app">
   <header id="top">
-    <div class="brand"><b>তেলাওয়াত স্টুডিও</b><span id="pname" class="pname"></span></div>
-    <div class="tools" role="toolbar" aria-label="সম্পাদনা">
-      <label class="tbtn pri" title="ফাইল যোগ করুন"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>ফাইল যোগ</span><input id="fileIn" type="file" multiple></label>
-      <button class="tbtn" id="bUndo" title="আগের মতো (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span>আগের মতো</span></button>
-      <button class="tbtn" id="bRedo" title="আবার (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg><span>আবার</span></button>
-      <button class="tbtn" id="bSplit" title="প্লেহেডে কাটুন (S)"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/></svg><span>কাটুন</span></button>
-      <button class="tbtn" id="bCopy" title="কপি (Ctrl+C)"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span>কপি</span></button>
-      <button class="tbtn" id="bPaste" title="পেস্ট (Ctrl+V)"><svg viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="17" rx="2"/><path d="M9 4V2h6v2"/></svg><span>পেস্ট</span></button>
-      <button class="tbtn" id="bDel" title="মুছুন (Delete)"><svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg><span>মুছুন</span></button>
-      <button class="tbtn gold" id="bExport"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg><span>এক্সপোর্ট</span></button>
+    <div class="brand"><span class="logo"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></svg></span><div><b>তেলাওয়াত স্টুডিও</b><span id="pname" class="pname"></span></div></div>
+    <div class="qbar" role="toolbar" aria-label="দ্রুত টুলবার">
+      <label class="qb add" data-tip="ফাইল যোগ করুন (ভিডিও, অডিও, ছবি)"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v4h16v-4"/></svg><input id="fileIn" type="file" multiple aria-label="ফাইল যোগ করুন"></label>
+      <button class="qb" id="bUndo" data-tip="আগের মতো (Ctrl+Z)" aria-label="আগের মতো (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button class="qb" id="bRedo" data-tip="আবার (Ctrl+Y)" aria-label="আবার (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button><i class="qsep"></i>
+      <button class="qb" id="bSplit" data-tip="প্লেহেডে ভাগ করুন (S)" aria-label="প্লেহেডে ভাগ করুন (S)"><svg viewBox="0 0 24 24"><path d="M12 3v18"/><path d="M5 8l-3 4 3 4M19 8l3 4-3 4"/></svg></button><button class="qb" id="bCopy" data-tip="কপি (Ctrl+C)" aria-label="কপি (Ctrl+C)"><svg viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button><button class="qb" id="bPaste" data-tip="পেস্ট (Ctrl+V)" aria-label="পেস্ট (Ctrl+V)"><svg viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/></svg></button><button class="qb" id="qDup" data-tip="ডুপ্লিকেট (Ctrl+D)" aria-label="ডুপ্লিকেট (Ctrl+D)"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="12" height="12" rx="2"/><rect x="9" y="9" width="12" height="12" rx="2"/></svg></button><button class="qb" id="bDel" data-tip="মুছুন (Delete)" aria-label="মুছুন (Delete)"><svg viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15"/></svg></button><i class="qsep"></i>
+      <button class="qb" id="qFi" data-tip="ফেড-ইন (১ সেকেন্ড)" aria-label="ফেড-ইন (১ সেকেন্ড)"><svg viewBox="0 0 24 24"><path d="M3 20L21 4v16z"/></svg></button><button class="qb" id="qFo" data-tip="ফেড-আউট (১ সেকেন্ড)" aria-label="ফেড-আউট (১ সেকেন্ড)"><svg viewBox="0 0 24 24"><path d="M3 4l18 16H3z"/></svg></button><button class="qb" id="qMosque" data-tip="মসজিদের মতো সাউন্ড" aria-label="মসজিদের মতো সাউন্ড"><svg viewBox="0 0 24 24"><path d="M12 3c-3 2.5-5 4-5 7h10c0-3-2-4.5-5-7zM5 10h14v10H5zM10 20v-4a2 2 0 0 1 4 0v4M3 8v12M21 8v12"/></svg></button><i class="qsep"></i>
+      <button class="qb" id="qText" data-tip="লেখা যোগ করুন" aria-label="লেখা যোগ করুন"><svg viewBox="0 0 24 24"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg></button><button class="qb" id="qGfx" data-tip="স্টিকার ও শেপ" aria-label="স্টিকার ও শেপ"><svg viewBox="0 0 24 24"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9.5L21 14.5V5a2 2 0 0 0-2-2z"/><path d="M15 21v-4a2 2 0 0 1 2-2h4"/></svg></button><button class="qb" id="qMark" data-tip="মার্কার দিন (M)" aria-label="মার্কার দিন (M)"><svg viewBox="0 0 24 24"><path d="M12 22s7-6.4 7-12a7 7 0 0 0-14 0c0 5.6 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg></button><button class="qb" id="qSnap" data-tip="চুম্বক: ক্লিপ পাশের ক্লিপে লেগে যাবে" aria-label="চুম্বক: ক্লিপ পাশের ক্লিপে লেগে যাবে"><svg viewBox="0 0 24 24"><path d="M6 15V7a6 6 0 0 1 12 0v8"/><path d="M6 11h4M14 11h4M6 15a6 6 0 0 0 12 0"/></svg></button><i class="qsep"></i>
+      <button class="qb" id="qTheme" data-tip="আলো/অন্ধকার থিম" aria-label="আলো/অন্ধকার থিম"><svg viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
     </div>
+    <div class="aibox">
+      <div class="airow2"><input id="aiCmd" placeholder="✨ AI-কে বলুন… যেমন &quot;প্রথম ৫ সেকেন্ড কাটো&quot;" autocomplete="off"><button id="aiSend" aria-label="পাঠান">পাঠান</button></div>
+      <div class="aidrop"><div class="aichips" id="aiChips"></div><div class="ailog" id="aiLog" hidden></div></div>
+    </div>
+    <button class="tbtn" id="qCmd" data-tip="সব ফিচার খুঁজুন"><svg viewBox="0 0 24 24"><path d="M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z"/></svg><span>কমান্ড</span><kbd>Ctrl K</kbd></button>
+    <button class="tbtn" id="qThumb"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 9l5 3-5 3z"/></svg><span>থাম্বনেইল</span></button>
+    <button class="tbtn gold" id="bExport"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg><span>এক্সপোর্ট</span></button>
   </header>
 
-  <aside id="panel">
-    <div class="aibox">
-      <div class="airow2"><input id="aiCmd" placeholder="✨ AI-কে বলুন কী বদলাবেন…" autocomplete="off"><button id="aiSend" aria-label="পাঠান">পাঠান</button></div>
-      <div class="aichips" id="aiChips"></div>
-      <div class="ailog" id="aiLog" hidden></div>
-    </div>
-    <nav class="tabs" role="tablist">
+  <nav id="rail" class="tabs" role="tablist" aria-label="প্যানেল">
       <button role="tab" data-tab="media" aria-selected="true">মিডিয়া</button>
       <button role="tab" data-tab="text">টেক্সট</button>
       <button role="tab" data-tab="fx">ইফেক্ট</button>
@@ -46,6 +45,8 @@
       <button role="tab" data-tab="ana">বিশ্লেষণ</button>
       <button role="tab" data-tab="project">প্রজেক্ট</button>
     </nav>
+  <aside id="panel">
+    <div class="phead"><b id="pTitle">মিডিয়া</b><button id="pClose" class="ibtn" data-tip="প্যানেল বন্ধ করুন" aria-label="প্যানেল বন্ধ">«</button></div>
     <section class="tabp" id="tab-media">
       <label class="drop" id="drop"><input id="fileIn2" type="file" multiple>
         <b>ভিডিও, অডিও বা ছবি যোগ করুন</b><span>ক্লিক করুন বা এখানে ফাইল ছেড়ে দিন। MP4, MOV, 3GP, WebM, MKV, MP3, M4A, AAC, WAV, OGG, Opus, FLAC, AMR, AIFF, JPG, PNG… এক্সটেনশন ছাড়া ফোনের রেকর্ডিংও চলবে।</span></label>
@@ -153,6 +154,7 @@
 
   <main id="stageWrap">
     <div id="stage"><canvas id="view"></canvas><canvas id="overlay"></canvas>
+      <canvas id="awave" hidden aria-label="অডিওর ওয়েভফর্ম"></canvas>
       <div id="empty" class="empty"><b>শুরু করতে একটা ভিডিও বা অডিও যোগ করুন</b><span>ফাইল এখানে ছেড়ে দিলেও হবে</span></div>
     </div>
     <div class="transport">

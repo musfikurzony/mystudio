@@ -218,6 +218,12 @@ function drawVid(ctx, c, t, gv, W, H, o = {}) {
   ctx.globalAlpha = (c.opacity ?? 1) * fadeAlpha(c, tt) * (o.alpha ?? 1);
   try {
     const k = c.crop;
+    if (c.fit === 'blur') { // fill the empty bars with a blurred, darker copy of the same picture
+      const iw = src.videoWidth || src.displayWidth || src.naturalWidth || src.width, ih = src.videoHeight || src.displayHeight || src.naturalHeight || src.height;
+      const s = Math.max(W / iw, H / ih) * 1.08, f0 = ctx.filter;
+      ctx.filter = [f0 !== 'none' ? f0 : '', `blur(${Math.round(26 * H / 720)}px) brightness(.62) saturate(1.15)`].filter(Boolean).join(' ');
+      ctx.drawImage(src, (W - iw * s) / 2, (H - ih * s) / 2, iw * s, ih * s); ctx.filter = f0;
+    }
     if (k && (k.l || k.t || k.r || k.b)) {
       const iw = src.videoWidth || src.displayWidth || src.naturalWidth || src.width, ih = src.videoHeight || src.displayHeight || src.naturalHeight || src.height;
       ctx.drawImage(src, iw * (k.l || 0), ih * (k.t || 0), iw * (1 - (k.l || 0) - (k.r || 0)), ih * (1 - (k.t || 0) - (k.b || 0)), r.x, r.y, r.w, r.h);

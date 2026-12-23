@@ -218,3 +218,82 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
 .thTpl button small{color:var(--mute);font-size:11.5px}.thTpl button.on{border-color:var(--acc);background:rgba(242,193,78,.12)}
 #thCv{width:100%;height:auto;border-radius:8px;display:block;cursor:zoom-in;background:#000;max-height:60vh;object-fit:contain}
 #thBig{max-width:96vw;padding:10px}#thBigCv{max-width:92vw;max-height:80vh;display:block}
+
+/* ===== layout v2: icon rail + collapsible panel + quick toolbar ===== */
+#app{grid-template-columns:76px 310px minmax(0,1fr) 300px;grid-template-rows:auto minmax(0,1fr) minmax(200px,36vh);
+  grid-template-areas:"top top top top" "rail panel stage insp" "rail tl tl tl"}
+#app.nopanel{grid-template-columns:76px 0 minmax(0,1fr) 300px}#app.nopanel #panel{display:none}
+#top{gap:10px;padding:6px 12px;flex-wrap:nowrap}
+.brand{flex-direction:row;align-items:center;gap:9px;margin-inline-end:6px;min-width:150px}
+.brand .logo{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,var(--acc),#1b7f8f);display:grid;place-items:center;color:#062a27;flex:none}
+.brand .logo svg{width:18px;height:18px}.brand b{display:block;font-size:16.5px;white-space:nowrap}.pname{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:170px}
+.qbar{display:flex;align-items:center;gap:2px;flex:none}
+.qb{width:36px;height:36px;border-radius:9px;display:grid;place-items:center;background:none;border:0;color:var(--ink);position:relative}
+.qb:hover{background:var(--panel2)}.qb:disabled{opacity:.35}.qb[aria-pressed=true]{background:var(--panel2);color:var(--acc2)}
+.qb.add{background:var(--acc);color:#062a27;cursor:pointer}.qb.add input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.qsep{width:1px;height:22px;background:var(--line);margin:0 5px;flex:none}
+#top .aibox{flex:1;min-width:180px;position:relative;padding:0;border:0;background:none}
+#top .airow2{display:flex;gap:6px}#top #aiCmd{flex:1;min-width:0;min-height:38px}
+#top .aidrop{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:40;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px;box-shadow:0 14px 40px #0009;display:none}
+#top .aibox:focus-within .aidrop,#top .aidrop:has(.ailog:not([hidden])){display:block}
+#top .aichips{display:flex;flex-wrap:wrap;gap:5px;overflow:visible}
+.tbtn kbd{font-size:11px;color:var(--mute);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+[data-tip]:hover::after{content:attr(data-tip);position:absolute;top:calc(100% + 6px);left:50%;transform:translateX(-50%);background:#000;color:#fff;font-size:12.5px;line-height:1.3;padding:5px 9px;border-radius:7px;white-space:nowrap;z-index:60;pointer-events:none;box-shadow:0 4px 14px #0008}
+#rail{grid-area:rail;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 0;border:0;border-right:1px solid var(--line);background:var(--bg);overflow-y:auto;flex-wrap:nowrap}
+#rail button{flex:none;width:64px;min-height:0;display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 0 6px;border:0;border-radius:11px;font-size:11.5px;line-height:1.15;color:var(--mute);position:relative;background:none}
+#rail button svg{width:23px;height:23px}
+#rail button:hover{background:var(--panel2);color:var(--ink)}
+#rail button[aria-selected=true]{background:var(--panel2);color:var(--acc2)}
+#rail button[aria-selected=true]::before{content:"";position:absolute;left:-6px;top:10px;bottom:10px;width:3px;border-radius:2px;background:var(--acc2)}
+.phead{display:flex;align-items:center;justify-content:space-between;padding:10px 12px 4px;flex:none}.phead b{font-size:16px}
+.phead .ibtn{width:30px;height:30px;min-height:0}
+/* context menu, command palette, floating toolbar */
+.cmenu{position:fixed;z-index:80;min-width:220px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:6px;box-shadow:0 14px 40px #000b}
+.cmenu button{display:flex;align-items:center;gap:10px;width:100%;background:none;border:0;padding:7px 10px;border-radius:8px;text-align:left;font-size:14px;min-height:0}
+.cmenu button:hover,.cmenu button.on{background:var(--acc);color:#05302c}.cmenu button.bad{color:var(--bad)}.cmenu button.bad:hover{background:var(--bad);color:#fff}
+.cmenu button svg{width:17px;height:17px}.cmenu kbd{margin-left:auto;font-size:11px;opacity:.7;font-family:inherit}
+.cmenu hr{border:0;border-top:1px solid var(--line);margin:5px 4px}.cmenu .sub{margin-left:auto;opacity:.6}
+#pal{position:fixed;inset:0;z-index:90;background:#0008;display:flex;justify-content:center;align-items:flex-start;padding-top:12vh}
+#pal .box{width:min(600px,94vw);background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 30px 80px #000;overflow:hidden}
+#pal input{width:100%;border:0;border-bottom:1px solid var(--line);background:none;padding:15px 18px;font-size:17px;outline:none}
+#pal .list{max-height:52vh;overflow:auto;padding:6px}
+#pal .it{display:flex;align-items:center;gap:10px;padding:9px 12px;border-radius:9px;cursor:pointer}
+#pal .it.on{background:var(--panel2)}#pal .it small{margin-left:auto;color:var(--mute);font-size:12px}#pal .it .g{color:var(--mute);font-size:12px;min-width:62px}
+#pal .foot{padding:7px 14px;border-top:1px solid var(--line);font-size:12px;color:var(--mute)}
+#ftool{position:fixed;z-index:30;display:flex;gap:2px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:3px;box-shadow:0 8px 24px #0009}
+#ftool button{width:32px;height:30px;border:0;border-radius:7px;background:none;display:grid;place-items:center;min-height:0;position:relative}
+#ftool button:hover{background:var(--panel2)}#ftool button.bad{color:var(--bad)}#ftool svg{width:17px;height:17px}
+#ftool [data-tip]:hover::after{top:auto;bottom:calc(100% + 6px)}
+.tips{display:grid;gap:8px}.tips h4{margin:6px 0 0;font-size:14px}.tips div{display:flex;gap:8px;align-items:center;font-size:13.5px;color:var(--mute)}
+.tips kbd{font-family:inherit;font-size:12px;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:1px 6px;min-width:26px;text-align:center}
+.tl-mk{position:absolute;top:0;width:12px;height:12px;margin-left:-6px;transform:rotate(45deg);border-radius:2px;background:var(--acc2);z-index:4;cursor:pointer;box-shadow:0 0 0 2px var(--bg)}
+.tl-mkline{position:absolute;top:0;bottom:0;width:1px;background:color-mix(in srgb,var(--acc2) 55%,transparent);z-index:2;pointer-events:none}
+/* light theme */
+body.light{--bg:#f4f1f8;--panel:#ffffff;--panel2:#ece7f3;--line:#d9d1e4;--ink:#1e1828;--mute:#6c6280;color-scheme:light}
+body.light #stageWrap,body.light #stage{background:#e4dfeb}
+body.light .qb.add{color:#fff}
+@media (max-width:1600px){#qCmd span,#qThumb span,#qCmd kbd{display:none}}
+@media (max-width:1100px){
+  #app{grid-template-columns:68px 270px minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto minmax(200px,34vh);grid-template-areas:"top top top" "rail panel stage" "rail panel insp" "rail tl tl"}
+  #app.nopanel{grid-template-columns:68px 0 minmax(0,1fr)}
+  #rail button{width:58px}
+  .qbar{overflow-x:auto;flex:1;min-width:0}#top .aibox{display:none}
+}
+@media (max-width:760px){
+  #app,#app.nopanel{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto auto auto auto;grid-template-areas:"top" "stage" "tl" "rail" "panel" "insp"}
+  #app.nopanel #panel{display:flex}
+  #top{flex-wrap:wrap}.brand{min-width:0}.qbar{order:5;width:100%;flex:none}
+  #top .aibox{display:block;order:6;width:100%;flex:none}
+  #rail{flex-direction:row;overflow-x:auto;border-right:0;border-top:1px solid var(--line);padding:6px}
+  #rail button[aria-selected=true]::before{left:10px;right:10px;top:auto;bottom:-4px;width:auto;height:3px}
+  .phead .ibtn{display:none}
+}
+#awave{position:absolute;inset:0;width:100%;height:100%;z-index:3;cursor:pointer;background:radial-gradient(ellipse at 50% 40%,#2a2238,#120f18)}
+body.light #awave{background:radial-gradient(ellipse at 50% 40%,#ffffff,#e3dcec)}
+.qb,.qsep{flex:none}
+@media (max-width:760px){
+  #top{gap:6px;padding:6px 8px}.brand{flex:1}.brand .pname{max-width:120px}
+  #top .tbtn{min-height:38px;padding:6px 10px}
+  .qbar{overflow-x:auto;scrollbar-width:none;padding-bottom:2px}.qbar::-webkit-scrollbar{display:none}
+  #ftool{display:none}
+}

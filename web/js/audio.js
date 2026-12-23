@@ -130,12 +130,35 @@ export function xfadeExt(tr) {
   return ex;
 }
 // Schedule every audible clip between timeline times [from, to) into dest. Returns a handle to stop.
+// Ducking: while any other (not ducked, not muted) sound track has a clip playing, this track's
+// gain goes down by tr.duck dB, with short ramps so the change is smooth.
+export function duckIntervals(tr) {
+  const iv = [];
+  for (const o of st.p.tracks) {
+    if (o === tr || o.muted || o.duck > 0 || (o.kind !== 'audio' && o.kind !== 'video')) continue;
+    for (const c of o.clips) if ((c.vol ?? 1) > 0 && st.media[c.media]?.buffer) iv.push([c.start, c.start + c.dur]);
+  }
+  iv.sort((a, b) => a[0] - b[0]); const m = [];
+  for (const x of iv) { const l = m[m.length - 1]; if (l && x[0] <= l[1] + .8) l[1] = Math.max(l[1], x[1]); else m.push([...x]); }
+  return m;
+}
+function duckTrack(g, tr, from, to, when0) {
+  const full = tr.vol ?? 1, low = full * Math.pow(10, -tr.duck / 20), dn = .35, up = .7, T = t => when0 + Math.max(0, t - from);
+  const iv = duckIntervals(tr).filter(([a, b]) => b + up > from && a - dn < to);
+  const inside = iv.some(([a, b]) => from >= a && from <= b);
+  g.setValueAtTime(inside ? low : full, when0);
+  for (const [a, b] of iv) {
+    if (a - dn > from) { g.setValueAtTime(full, T(a - dn)); g.linearRampToValueAtTime(low, T(a)); }
+    if (b > from) { g.setValueAtTime(low, T(b)); g.linearRampToValueAtTime(full, T(b + up)); }
+  }
+}
 export function scheduleClips(c, dest, from, to, when0, gateOK, { live = false, solo = null } = {}) {
   const nodes = [], trackGains = {};
   for (const tr of st.p.tracks) {
     if (tr.kind !== 'audio' && tr.kind !== 'video') continue;
     if (solo && tr.id !== solo) continue;
     const tg = c.createGain(); tg.gain.value = (tr.muted && !solo) ? 0 : tr.vol; tg.connect(dest); trackGains[tr.id] = tg;
+    if (tr.duck > 0 && !(tr.muted && !solo) && !solo) duckTrack(tg.gain, tr, from, to, when0);
     const tf = audioTrFades(tr), xe = xfadeExt(tr);
     for (const cl0 of tr.clips) {
       const e0 = xe.get(cl0.id), sp0 = cl0.speed || 1;

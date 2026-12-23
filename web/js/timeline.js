@@ -19,6 +19,7 @@ export function initTimeline(el, callbacks) {
   // seek by clicking / dragging the ruler
   ruler.addEventListener('pointerdown', e => { ruler.setPointerCapture(e.pointerId); const mv = ev => cb.seek(xToT(ev.clientX)); mv(e); ruler.onpointermove = mv; ruler.onpointerup = () => { ruler.onpointermove = null; }; });
   rowsEl.addEventListener('pointerdown', onDown);
+  inner.addEventListener('click', e => { const mk = e.target.closest('.tl-mk'); if (mk) cb.seek(st.p.markers[+mk.dataset.i].t); });
   rowsEl.addEventListener('click', onHeadClick);
   scroller.addEventListener('wheel', e => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoom(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX); } }, { passive: false });
   scroller.addEventListener('scroll', drawRuler);
@@ -63,6 +64,12 @@ export function render() {
   }).join('');
   for (const cv of rowsEl.querySelectorAll('canvas.wf')) drawWave(cv);
   drawRuler(); setPlayhead(st.t);
+  for (const el of inner.querySelectorAll('.tl-mk,.tl-mkline')) el.remove();
+  (st.p.markers || []).forEach((m, i) => {
+    const x = HEAD + m.t * st.pps, d = document.createElement('div'), l = document.createElement('div');
+    d.className = 'tl-mk'; d.dataset.i = i; d.style.left = x + 'px'; d.style.top = '7px'; d.title = m.label;
+    l.className = 'tl-mkline'; l.style.left = x + 'px'; l.style.top = '26px'; inner.append(l, d);
+  });
   if (st.range) setRange(st.range.a, st.range.b);
 }
 
@@ -143,11 +150,11 @@ function onHeadClick(e) {
 // ---------- drag ----------
 let drag = null;
 function snapPoints(exceptId) {
-  const pts = [0, st.t];
+  const pts = [0, st.t, ...(st.p.markers || []).map(m => m.t)];
   for (const tr of st.p.tracks) for (const c of tr.clips) if (c.id !== exceptId) pts.push(c.start, c.start + c.dur);
   return pts;
 }
-function snap(v, pts) { const tol = 8 / st.pps; let best = v, d = tol; for (const p of pts) { const k = Math.abs(p - v); if (k < d) { d = k; best = p; } } return best; }
+function snap(v, pts) { if (st.snap === false) return v; const tol = 8 / st.pps; let best = v, d = tol; for (const p of pts) { const k = Math.abs(p - v); if (k < d) { d = k; best = p; } } return best; }
 
 function onDown(e) {
   const clipEl = e.target.closest('.clip');

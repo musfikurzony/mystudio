@@ -1,6 +1,6 @@
 // App wiring: panels, inspector, preview overlay, keyboard, export dialog.
 import {
-  st, scheduleSave, onChange, commit, emit, undo, redo, canUndo, canRedo, uid, findClip, removeClip, splitClip, addClip, mkTrack, insertTrack,
+  st, scheduleSave, saveMediaBlob, onChange, commit, emit, undo, redo, canUndo, canRedo, uid, findClip, removeClip, splitClip, addClip, mkTrack, insertTrack,
   projectDuration, contentDuration, newProject, resetHistory, loadSaved, clearSaved, saveNow, clipKind, accepts, freeStart, KIND_NAMES
 } from './state.js';
 import { importFile, restoreMedia, mediaDur, audioCtx, decodeAudio } from './media.js';
@@ -556,7 +556,7 @@ function renderInspector(force) {
   inspKey = key;
   const body = $('inspBody');
   if (tr) return trackInspector(tr, body);
-  if (!f) { body.innerHTML = '<p class="hint">টাইমলাইনে বা প্রিভিউতে কোনো ক্লিপ নির্বাচন করলে এখানে তার সেটিং দেখাবে। ট্র্যাকের নামে চাপলে ট্র্যাকের সেটিং আসবে।</p>'; return; }
+  if (!f) { body.innerHTML = emptyInspector(); return; }
   const c = f.clip, kind = f.track.kind, P = (k, d) => ({ get: () => c[k] ?? d, set: v => c[k] = v });
   const live = () => { pv.draw(); drawOverlay(); };
   const fields = [];
@@ -594,7 +594,7 @@ function renderInspector(force) {
     const m = st.p.media[c.media] || {};
     title = esc(m.name || 'ক্লিপ');
     if (kind === 'video') {
-      fields.push({ t: 'sel', l: 'ফ্রেমে বসানো', o: [['contain', 'পুরোটা দেখান'], ['cover', 'ফ্রেম ভরে দিন'], ['stretch', 'টেনে মিলান']], ...P('fit', 'contain') },
+      fields.push({ t: 'sel', l: 'ফ্রেমে বসানো', o: [['contain', 'পুরোটা দেখান'], ['blur', 'পুরোটা দেখান, ফাঁকা জায়গা ঝাপসা ছবিতে'], ['cover', 'ফ্রেম ভরে দিন'], ['stretch', 'টেনে মিলান']], ...P('fit', 'contain') },
         { t: 'pair', f: [{ t: 'range', l: 'আকার', min: .1, max: 4, step: .01, ...P('scale', 1), fmt: v => Math.round(v * 100), u: '%' }, { t: 'range', l: 'স্বচ্ছতা', min: 0, max: 1, step: .01, ...P('opacity', 1), fmt: v => Math.round(v * 100), u: '%' }] },
         { t: 'pair', f: [{ t: 'range', l: 'বাম-ডান', min: -1, max: 1, step: .005, ...P('x', 0), fmt: v => Math.round(v * 100), u: '%' }, { t: 'range', l: 'উপর-নিচ', min: -1, max: 1, step: .005, ...P('y', 0), fmt: v => Math.round(v * 100), u: '%' }] });
     }
@@ -643,13 +643,15 @@ function renderInspector(force) {
 function trackInspector(tr, body) {
   const fields = [{ t: 'text', l: 'নাম', get: () => tr.name, set: v => tr.name = v }];
   if (tr.kind === 'audio' || tr.kind === 'video') fields.push({ t: 'range', l: 'ট্র্যাকের ভলিউম', min: 0, max: 2, step: .01, get: () => tr.vol ?? 1, set: v => tr.vol = v, fmt: v => Math.round(v * 100), u: '%' });
+  if (tr.kind === 'audio') fields.push({ t: 'range', l: 'ডাকিং: অন্য শব্দ চললে এই ট্র্যাক নিচু হবে', min: 0, max: 30, step: 1, u: ' dB', fmt: v => v ? '−' + v : 'বন্ধ', get: () => tr.duck || 0, set: v => tr.duck = v },
+    { t: 'hint', l: 'ব্যাকগ্রাউন্ড শব্দ বা নাশিদের ট্র্যাকে ১২–১৮ dB দিন। তেলাওয়াত বা কথা চলার সময় এটা নিজে থেকে আস্তে হবে, থামলে আবার আগের মতো।' });
   if (tr.kind === 'audio' || tr.kind === 'video') fields.push({ t: 'btns', b: [['ফাঁক বন্ধ করে জোড়া দিন (জয়েন)', () => { const m = joinTrack(tr); commit('all'); pv.refresh(); toast(m ? `ফাঁক বন্ধ হয়েছে, ${bnum(m)}টি টুকরো জোড়া লেগেছে` : 'ফাঁক বন্ধ করা হয়েছে'); }]] });
   fields.push({ t: 'btns', b: [['উপরে', () => moveTrack(tr, -1)], ['নিচে', () => moveTrack(tr, 1)], [`নতুন ${KIND_NAMES[tr.kind]} ট্র্যাক`, () => { const n = mkTrack(tr.kind); insertTrack(n); commit('tracks'); }], ['ট্র্যাক মুছুন', async () => {
     if (tr.clips.length && !await confirmBox(`"${tr.name}" ট্র্যাক আর এর ${tr.clips.length}টি ক্লিপ মুছবেন?`)) return;
     st.p.tracks.splice(st.p.tracks.indexOf(tr), 1); st.selTrack = null; commit('all'); pv.refresh();
   }]] });
   body.innerHTML = `<h2>ট্র্যাক</h2><p class="hint">${KIND_NAMES[tr.kind]} লেয়ার। উপরের লেয়ার নিচের লেয়ারের উপরে দেখা যায়।</p><div class="form">${formHTML(fields, 'tk')}</div>`;
-  bindForm(fields, 'tk', final => { if (final) commit('tracks'); pv.trackVolume(tr); });
+  bindForm(fields, 'tk', (final, f) => { if (final) { commit('tracks'); if (f && f.l.startsWith('ডাকিং')) pv.refresh(); } else pv.trackVolume(tr); });
 }
 function moveTrack(tr, d) { const a = st.p.tracks, i = a.indexOf(tr), j = i + d; if (j < 0 || j >= a.length) return; a.splice(i, 1); a.splice(j, 0, tr); commit('all'); pv.draw(); }
 // turn the project into a vertical 9:16 video: every picture fills the frame (sides are cut)
@@ -1315,3 +1317,283 @@ async function saveThumb(type) {
 }
 $('thJpg').onclick = () => saveThumb('jpg'); $('thPng').onclick = () => saveThumb('png');
 Object.assign(window.__app, { openThumb, thSetFrame, drawThumbPreview, saveThumb });
+
+// ===================== layout v2: rail, quick toolbar, menus, palette =====================
+const SV = d => `<svg viewBox="0 0 24 24">${d}</svg>`;
+const UI_IC = {
+  media: '<path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>',
+  text: '<path d="M4 7V4h16v3M9 20h6M12 4v16"/>',
+  fx: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7" stroke-dasharray="2 3"/><circle cx="12" cy="12" r="10.5" stroke-dasharray="1 4"/>',
+  gfx: '<path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9.5L21 14.5V5a2 2 0 0 0-2-2z"/><path d="M15 21v-4a2 2 0 0 1 2-2h4"/>',
+  thumb: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 9l5 3-5 3z"/>',
+  trans: '<rect x="2" y="6" width="9" height="12" rx="1"/><rect x="13" y="6" width="9" height="12" rx="1"/><path d="M9 12h6M13 10l2 2-2 2"/>',
+  sound: '<path d="M2 12h2M6 8v8M10 4v16M14 7v10M18 10v4M22 12h0"/>',
+  ana: '<path d="M3 3v18h18"/><path d="M7 15l4-5 3 3 5-7"/>',
+  project: '<circle cx="12" cy="12" r="3"/><path d="M12 1v3M12 20v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M1 12h3M20 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
+  split: '<path d="M12 3v18"/><path d="M5 8l-3 4 3 4M19 8l3 4-3 4"/>', copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
+  cut: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/>',
+  paste: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>',
+  dup: '<rect x="3" y="3" width="12" height="12" rx="2"/><rect x="9" y="9" width="12" height="12" rx="2"/>', del: '<path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15"/>',
+  fi: '<path d="M3 20L21 4v16z"/>', fo: '<path d="M3 4l18 16H3z"/>', mute: '<path d="M11 5L6 9H2v6h4l5 4zM22 9l-6 6M16 9l6 6"/>',
+  vol: '<path d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>', up: '<path d="M12 19V5M5 12l7-7 7 7"/>', down: '<path d="M12 5v14M5 12l7 7 7-7"/>',
+  marker: '<path d="M12 22s7-6.4 7-12a7 7 0 0 0-14 0c0 5.6 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/>', more: '<circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/>',
+  mosque: '<path d="M12 3c-3 2.5-5 4-5 7h10c0-3-2-4.5-5-7zM5 10h14v10H5zM10 20v-4a2 2 0 0 1 4 0v4"/>', blur: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="12" r="4"/>',
+  detach: '<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>', fit: '<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>',
+};
+const TAB_INFO = { media: ['মিডিয়া', 'media'], text: ['লেখা ও আয়াত', 'text'], fx: ['ব্লার ও ওয়াটারমার্ক', 'fx'], gfx: ['স্টিকার ও শেপ', 'gfx'], thumb: ['থাম্বনেইল', 'thumb'], trans: ['ট্রানজিশন', 'trans'], sound: ['সাউন্ড', 'sound'], ana: ['বিশ্লেষণ', 'ana'], project: ['প্রজেক্ট', 'project'] };
+const RAIL_LBL = { media: 'মিডিয়া', text: 'লেখা', fx: 'ব্লার', gfx: 'স্টিকার', thumb: 'থাম্বনেইল', trans: 'ট্রানজিশন', sound: 'সাউন্ড', ana: 'বিশ্লেষণ', project: 'প্রজেক্ট' };
+for (const b of $('rail').querySelectorAll('[data-tab]')) { const k = b.dataset.tab; b.innerHTML = SV(UI_IC[TAB_INFO[k][1]]) + `<span>${RAIL_LBL[k]}</span>`; b.title = TAB_INFO[k][0]; }
+const appEl = $('app');
+function openTab(k, toggle) {
+  const b = $('rail').querySelector(`[data-tab="${k}"]`); if (!b) return;
+  const already = b.getAttribute('aria-selected') === 'true' && !appEl.classList.contains('nopanel');
+  if (toggle && already) { appEl.classList.add('nopanel'); localStorage.setItem('ts.panel', '0'); return; }
+  appEl.classList.remove('nopanel'); localStorage.setItem('ts.panel', '1');
+  if (!already) b.click();
+}
+// clicking the selected rail icon again folds the panel away
+$('rail').addEventListener('click', e => {
+  const b = e.target.closest('[data-tab]'); if (!b) return;
+  $('pTitle').textContent = TAB_INFO[b.dataset.tab][0];
+  if (appEl.classList.contains('nopanel')) { appEl.classList.remove('nopanel'); localStorage.setItem('ts.panel', '1'); }
+}, true);
+$('rail').addEventListener('pointerdown', e => { const b = e.target.closest('[data-tab]'); if (b && b.getAttribute('aria-selected') === 'true' && !appEl.classList.contains('nopanel')) { e.preventDefault(); b.dataset.fold = '1'; } });
+$('rail').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b && b.dataset.fold) { delete b.dataset.fold; appEl.classList.add('nopanel'); localStorage.setItem('ts.panel', '0'); } });
+$('pClose').onclick = () => { appEl.classList.add('nopanel'); localStorage.setItem('ts.panel', '0'); };
+if (localStorage.getItem('ts.panel') === '0' && !matchMedia('(max-width:760px)').matches) appEl.classList.add('nopanel');
+
+// ---------- quick toolbar ----------
+function needSel() { const f = selTarget(); if (!f) toast('আগে টাইমলাইনে বা প্রিভিউতে একটা ক্লিপ বাছুন।'); return f; }
+function setFade(which, f = needSel()) { if (!f) return; const c = f.clip, k = which === 'in' ? 'fadeIn' : 'fadeOut'; c[k] = c[k] > 0 ? 0 : Math.min(1, c.dur / 3); commit('clips'); pv.refresh(); toast(c[k] ? (which === 'in' ? 'ফেড-ইন দেওয়া হয়েছে' : 'ফেড-আউট দেওয়া হয়েছে') : 'ফেড সরানো হয়েছে'); }
+function mosqueSound() { const ts = soundTargets(); if (!ts.length) return toast('শব্দসহ কোনো ক্লিপ নেই।'); for (const c of ts) { const keep = c.enh && c.enh.match ? { match: c.enh.match, mamt: c.enh.mamt } : {}; c.enh = { preset: 'masjid', ...ENH_PRESETS.masjid.s, ...keep }; } commit('clips'); pv.refresh(); toast(`${bnum(ts.length)}টি ক্লিপে "মসজিদ" সাউন্ড লাগানো হয়েছে`); }
+function addTextAt(t) { const c = { ...baseText(), start: t, text: 'আপনার লেখা' }; placeOnFreeTrack('text', c); st.sel = c.id; commit('all'); pv.draw(); openTab('text'); }
+$('qDup').onclick = () => needSel() && duplicateSel();
+$('qFi').onclick = () => setFade('in'); $('qFo').onclick = () => setFade('out');
+$('qMosque').onclick = mosqueSound;
+$('qText').onclick = () => addTextAt(st.t);
+$('qGfx').onclick = () => openTab('gfx');
+$('qThumb').onclick = () => openTab('thumb');
+$('qMark').onclick = () => addMarker(st.t);
+const snapBtn = $('qSnap'); const syncSnap = () => snapBtn.setAttribute('aria-pressed', String(st.snap !== false)); st.snap = localStorage.getItem('ts.snap') !== '0'; syncSnap();
+snapBtn.onclick = () => { st.snap = !st.snap; localStorage.setItem('ts.snap', st.snap ? '1' : '0'); syncSnap(); toast(st.snap ? 'চুম্বক চালু: ক্লিপ পাশের ক্লিপ, প্লেহেড আর মার্কারে লেগে যাবে' : 'চুম্বক বন্ধ'); };
+function setTheme(light) { document.body.classList.toggle('light', light); localStorage.setItem('ts.theme', light ? 'light' : 'dark'); document.querySelector('meta[name=theme-color]').content = light ? '#ffffff' : '#15121c'; renderTL(); }
+$('qTheme').onclick = () => setTheme(!document.body.classList.contains('light'));
+if (localStorage.getItem('ts.theme') === 'light') setTheme(true);
+
+// ---------- markers ----------
+function addMarker(t) {
+  const m = st.p.markers || (st.p.markers = []);
+  if (m.some(x => Math.abs(x.t - t) < .05)) return toast('এখানে আগেই মার্কার আছে।');
+  m.push({ t: +t.toFixed(3), label: `মার্কার ${bnum(m.length + 1)}` }); m.sort((a, b) => a.t - b.t); commit('all');
+  toast('মার্কার দেওয়া হয়েছে। মার্কারে চাপলে সেখানে যাবে, ডান-ক্লিকে নাম বদলানো বা মোছা যায়।');
+}
+
+// ---------- context menu ----------
+let cmenu = null;
+function closeMenu() { if (cmenu) { cmenu.remove(); cmenu = null; } }
+function showMenu(x, y, items) {
+  closeMenu(); cmenu = document.createElement('div'); cmenu.className = 'cmenu'; cmenu.setAttribute('role', 'menu');
+  cmenu.innerHTML = items.map((it, i) => it === '-' ? '<hr>' : `<button role="menuitem" data-i="${i}" class="${it.bad ? 'bad' : ''}">${it.ic ? SV(UI_IC[it.ic]) : '<svg></svg>'}${it.l}${it.k ? `<kbd>${it.k}</kbd>` : ''}</button>`).join('');
+  document.body.appendChild(cmenu);
+  const r = cmenu.getBoundingClientRect(); cmenu.style.left = Math.min(x, innerWidth - r.width - 8) + 'px'; cmenu.style.top = Math.min(y, innerHeight - r.height - 8) + 'px';
+  cmenu.onclick = e => { const b = e.target.closest('[data-i]'); if (!b) return; const it = items[+b.dataset.i]; closeMenu(); it.run(); };
+  cmenu.querySelector('button')?.focus();
+}
+addEventListener('pointerdown', e => { if (cmenu && !cmenu.contains(e.target)) closeMenu(); }, true);
+addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
+addEventListener('resize', closeMenu);
+function clipMenu(f, t) {
+  const c = f.clip, k = f.track.kind, inside = t > c.start + .03 && t < c.start + c.dur - .03, snd = k === 'audio' || k === 'video', vis = k !== 'audio';
+  const it = [];
+  if (inside) it.push({ ic: 'split', l: 'এখানে ভাগ করুন', k: 'S', run: () => { const b = splitClip(c.id, t); if (b) { commit('all'); pv.refresh(); } } });
+  it.push({ ic: 'cut', l: 'কাটুন', k: 'Ctrl X', run: () => { copySel(); deleteSel(); } }, { ic: 'copy', l: 'কপি', k: 'Ctrl C', run: copySel }, { ic: 'dup', l: 'ডুপ্লিকেট', k: 'Ctrl D', run: duplicateSel }, '-',
+    { ic: 'fi', l: c.fadeIn > 0 ? 'ফেড-ইন সরান' : 'ফেড-ইন দিন', run: () => setFade('in', f) }, { ic: 'fo', l: c.fadeOut > 0 ? 'ফেড-আউট সরান' : 'ফেড-আউট দিন', run: () => setFade('out', f) });
+  if (snd) it.push({ ic: (c.vol ?? 1) > 0 ? 'mute' : 'vol', l: (c.vol ?? 1) > 0 ? 'নিঃশব্দ করুন' : 'শব্দ ফেরান', run: () => { c.vol = (c.vol ?? 1) > 0 ? 0 : 1; commit('clips'); pv.refresh(); } }, { ic: 'mosque', l: 'মসজিদের মতো সাউন্ড', run: mosqueSound });
+  if (k === 'video') {
+    if ((c.vol ?? 1) > 0) it.push({ ic: 'detach', l: 'শব্দ আলাদা ট্র্যাকে নিন', run: () => detachAudio(c) });
+    it.push({ ic: 'blur', l: c.fit === 'blur' ? 'পটভূমি ঝাপসা বন্ধ' : 'ফাঁকা জায়গা ঝাপসা ছবিতে ভরান', run: () => { c.fit = c.fit === 'blur' ? 'contain' : 'blur'; commit('clips'); pv.draw(); } });
+  }
+  if (vis && k !== 'video') it.push('-', { ic: 'up', l: 'সামনে আনুন (উপরের লেয়ার)', run: () => moveTrack(f.track, -1) }, { ic: 'down', l: 'পেছনে পাঠান', run: () => moveTrack(f.track, 1) });
+  it.push('-', { ic: 'del', l: 'মুছুন', k: 'Del', bad: true, run: deleteSel });
+  return it;
+}
+function laneMenu(t) {
+  return [{ ic: 'paste', l: 'এখানে পেস্ট করুন', k: 'Ctrl V', run: () => { pv.seek(t); $('bPaste').onclick(); } },
+    { ic: 'marker', l: 'এখানে মার্কার দিন', k: 'M', run: () => addMarker(t) }, { ic: 'text', l: 'এখানে লেখা যোগ করুন', run: () => addTextAt(t) }, '-',
+    { ic: 'fit', l: 'পুরো টাইমলাইন দেখুন', run: fit }];
+}
+const tlRoot = $('timeline');
+tlRoot.addEventListener('contextmenu', e => {
+  const tg = document.elementFromPoint(e.clientX, e.clientY) || e.target; // the drag code captures the pointer, so e.target can be the rows box
+  const mk = tg.closest('.tl-mk');
+  const sc = tlRoot.querySelector('#tlScroll'), r = sc.getBoundingClientRect(), t = Math.max(0, (e.clientX - r.left - 132 + sc.scrollLeft) / st.pps);
+  e.preventDefault();
+  if (mk) { const m = st.p.markers[+mk.dataset.i]; return showMenu(e.clientX, e.clientY, [
+    { ic: 'text', l: 'নাম বদলান', run: () => { const v = prompt('মার্কারের নাম', m.label); if (v != null) { m.label = v; commit('all'); } } },
+    { ic: 'del', l: 'মার্কার মুছুন', bad: true, run: () => { st.p.markers.splice(+mk.dataset.i, 1); commit('all'); } }]); }
+  const ce = tg.closest('.clip[data-clip]');
+  if (ce) { st.sel = ce.dataset.clip; st.selTrack = null; emit('select'); renderTL(); const f = findClip(st.sel); if (f) return showMenu(e.clientX, e.clientY, clipMenu(f, t)); }
+  if (tg.closest('.tl-lane, .tl-ruler, #tlRows')) showMenu(e.clientX, e.clientY, laneMenu(t));
+});
+$('overlay').addEventListener('contextmenu', e => {
+  e.preventDefault(); const f = selTarget(); if (f && activeAt(f.clip, st.t)) showMenu(e.clientX, e.clientY, clipMenu(f, st.t));
+  else showMenu(e.clientX, e.clientY, [{ ic: 'text', l: 'এখানে লেখা যোগ করুন', run: () => addTextAt(st.t) }, { ic: 'gfx', l: 'স্টিকার যোগ করুন', run: () => openTab('gfx') }, { ic: 'marker', l: 'মার্কার দিন', run: () => addMarker(st.t) }]);
+});
+
+// ---------- floating toolbar over the selected clip ----------
+const ftool = document.createElement('div'); ftool.id = 'ftool'; ftool.hidden = true;
+ftool.innerHTML = [['split', 'প্লেহেডে ভাগ করুন (S)', () => splitSel()], ['dup', 'ডুপ্লিকেট', () => duplicateSel()], ['fi', 'ফেড-ইন', () => setFade('in')], ['fo', 'ফেড-আউট', () => setFade('out')], ['more', 'আরো (ডান-ক্লিক মেনু)', 'more'], ['del', 'মুছুন', () => deleteSel()]]
+  .map(([i, t], n) => `<button data-n="${n}" data-tip="${t}" aria-label="${t}" class="${i === 'del' ? 'bad' : ''}">${SV(UI_IC[i])}</button>`).join('');
+document.body.appendChild(ftool);
+const FT = [() => splitSel(), () => duplicateSel(), () => setFade('in'), () => setFade('out'), null, () => deleteSel()];
+ftool.onclick = e => { const b = e.target.closest('[data-n]'); if (!b) return; const n = +b.dataset.n; if (n === 4) { const f = selTarget(), r = b.getBoundingClientRect(); if (f) showMenu(r.left, r.bottom + 4, clipMenu(f, st.t)); return; } FT[n](); };
+function placeFtool() {
+  const el = st.sel && tlRoot.querySelector(`.clip[data-clip="${st.sel}"]`), sc = tlRoot.querySelector('#tlScroll');
+  if (!el || !sc) { ftool.hidden = true; return; }
+  const r = el.getBoundingClientRect(), s = sc.getBoundingClientRect();
+  const x = Math.max(s.left + 132, Math.min(r.left, s.right - 210)), y = r.top - 40;
+  if (r.right < s.left + 132 || r.left > s.right || y < s.top - 10 || r.bottom > s.bottom + 4) { ftool.hidden = true; return; }
+  ftool.hidden = false; ftool.style.left = x + 'px'; ftool.style.top = Math.max(s.top - 6, y) + 'px';
+}
+onChange(() => requestAnimationFrame(placeFtool));
+tlRoot.addEventListener('scroll', () => requestAnimationFrame(placeFtool), true);
+addEventListener('resize', () => requestAnimationFrame(placeFtool));
+tlRoot.addEventListener('pointerup', () => requestAnimationFrame(placeFtool));
+
+// ---------- command palette (Ctrl+K) ----------
+function commands() {
+  const L = [];
+  const add = (g, l, run, k = '', kw = '') => L.push({ g, l, run, k, kw });
+  for (const [k, [l]] of Object.entries(TAB_INFO)) add('প্যানেল', l, () => openTab(k));
+  add('ফাইল', 'ফাইল যোগ করুন', () => $('fileIn').click(), '', 'import upload open video audio');
+  add('ফাইল', 'প্রজেক্ট ফাইল সেভ করুন (.tilawat)', saveProjectFile, '', 'save backup');
+  add('ফাইল', 'প্রজেক্ট ফাইল খুলুন', openProjectFile, '', 'open load');
+  add('ফাইল', 'এক্সপোর্ট (ভিডিও/অডিও)', () => $('bExport').click(), '', 'export mp4 mp3 wav');
+  add('সম্পাদনা', 'আগের মতো', () => $('bUndo').click(), 'Ctrl Z', 'undo'); add('সম্পাদনা', 'আবার', () => $('bRedo').click(), 'Ctrl Y', 'redo');
+  add('সম্পাদনা', 'প্লেহেডে ভাগ করুন', splitSel, 'S', 'split cut'); add('সম্পাদনা', 'ডুপ্লিকেট', () => needSel() && duplicateSel(), 'Ctrl D', 'duplicate');
+  add('সম্পাদনা', 'কপি', copySel, 'Ctrl C'); add('সম্পাদনা', 'পেস্ট', () => $('bPaste').onclick(), 'Ctrl V'); add('সম্পাদনা', 'মুছুন', deleteSel, 'Del', 'delete');
+  add('সম্পাদনা', 'ফেড-ইন দিন', () => setFade('in'), '', 'fade'); add('সম্পাদনা', 'ফেড-আউট দিন', () => setFade('out'), '', 'fade');
+  add('সম্পাদনা', 'মার্কার দিন', () => addMarker(st.t), 'M', 'marker');
+  add('সম্পাদনা', 'চুম্বক চালু/বন্ধ', () => snapBtn.click(), '', 'snap magnet');
+  add('যোগ করুন', 'লেখা যোগ করুন', () => addTextAt(st.t), '', 'text title');
+  add('যোগ করুন', 'আয়াত বসান (স্বয়ংক্রিয় সাবটাইটেল)', () => openTab('text'), '', 'ayah subtitle quran');
+  for (const [k, p] of Object.entries(ENH_PRESETS)) add('সাউন্ড', `সাউন্ড প্রিসেট: ${p.n}`, () => { const ts = soundTargets(); if (!ts.length) return toast('শব্দসহ কোনো ক্লিপ নেই।'); for (const c of ts) c.enh = { preset: k, ...p.s }; commit('clips'); pv.refresh(); toast(`"${p.n}" সাউন্ড লাগানো হয়েছে`); }, '', 'reverb sound preset');
+  for (const [k, s] of Object.entries(STICKERS)) add('স্টিকার', s.l, () => addGfx('sticker', k), '', 'sticker');
+  for (const [k, s] of Object.entries(SHAPES)) add('শেপ', s.l, () => addGfx('shape', k), '', 'shape');
+  add('সাউন্ড', 'AI নয়েজ পরিষ্কার', () => openTab('sound'), '', 'noise ai'); add('সাউন্ড', 'রেফারেন্স কণ্ঠ মেলান', () => { openTab('sound'); $('refJump')?.click(); }, '', 'reference match');
+  add('দেখুন', 'আলো/অন্ধকার থিম', () => $('qTheme').click(), '', 'theme light dark'); add('দেখুন', 'পুরো টাইমলাইন দেখুন', fit, '', 'zoom fit');
+  add('ভিডিও', '৯:১৬ শর্টস বানান (ঝাপসা পটভূমিসহ)', () => { makeVertical(); for (const tr of st.p.tracks) if (tr.kind === 'video') for (const c of tr.clips) c.fit = 'blur'; commit('all'); pv.resize(); pv.draw(); }, '', 'shorts reels vertical');
+  add('ভিডিও', '৯:১৬ শর্টস বানান (পাশ কেটে ফ্রেম ভরা)', () => makeVertical(), '', 'shorts reels vertical crop');
+  add('ভিডিও', 'থাম্বনেইল বানান', () => openTab('thumb'), '', 'thumbnail');
+  return L;
+}
+const askAi = async q => { try { await aiCommand(q); } catch (e) { console.warn(e); } };
+let palEl = null;
+function openPalette() {
+  if (palEl) return; const all = commands();
+  palEl = document.createElement('div'); palEl.id = 'pal';
+  palEl.innerHTML = `<div class="box" role="dialog" aria-label="কমান্ড"><input placeholder="কী করতে চান? যেমন: ফেড, মসজিদ, স্টিকার, এক্সপোর্ট…" aria-label="কমান্ড খুঁজুন"><div class="list" role="listbox"></div><div class="foot">↑↓ বাছাই · Enter চালান · Esc বন্ধ · মিল না পেলে Enter চাপলে AI-কে পাঠাবে</div></div>`;
+  document.body.appendChild(palEl);
+  const inp = palEl.querySelector('input'), list = palEl.querySelector('.list'); let sel = 0, shown = [];
+  const draw = () => {
+    const q = inp.value.trim().toLowerCase();
+    shown = q ? all.filter(c => (c.l + ' ' + c.g + ' ' + c.kw).toLowerCase().includes(q)) : all.slice(0, 40);
+    if (q && !shown.length) shown = [{ g: 'AI', l: `AI-কে বলুন: "${inp.value.trim()}"`, run: () => askAi(inp.value.trim()) }];
+    sel = Math.min(sel, shown.length - 1);
+    list.innerHTML = shown.slice(0, 60).map((c, i) => `<div class="it ${i === sel ? 'on' : ''}" data-i="${i}" role="option"><span class="g">${c.g}</span>${esc(c.l)}${c.k ? `<small>${c.k}</small>` : ''}</div>`).join('');
+    list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  };
+  const go = i => { const c = shown[i]; closePalette(); c && c.run(); };
+  inp.oninput = () => { sel = 0; draw(); };
+  inp.onkeydown = e => { if (e.key === 'ArrowDown') { sel = Math.min(shown.length - 1, sel + 1); draw(); e.preventDefault(); } else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); draw(); e.preventDefault(); } else if (e.key === 'Enter') { e.preventDefault(); go(sel); } else if (e.key === 'Escape') closePalette(); e.stopPropagation(); };
+  list.onclick = e => { const it = e.target.closest('[data-i]'); if (it) go(+it.dataset.i); };
+  palEl.onpointerdown = e => { if (e.target === palEl) closePalette(); };
+  draw(); inp.focus();
+}
+function closePalette() { if (palEl) { palEl.remove(); palEl = null; } }
+$('qCmd').onclick = openPalette;
+addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); return; }
+  const tag = (e.target.tagName || '').toLowerCase(); if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === 'm' || e.key === 'M') { e.preventDefault(); addMarker(st.t); }
+}, true);
+
+// ---------- project file (.tilawat = zip of project.json + media) ----------
+async function saveProjectFile() {
+  const files = [{ name: 'project.json', blob: new Blob([JSON.stringify(st.p)], { type: 'application/json' }) }];
+  for (const id of Object.keys(st.p.media || {})) { const f = st.media[id]?.file; if (f) files.push({ name: 'media/' + id, blob: f }); }
+  toast('প্রজেক্ট ফাইল তৈরি হচ্ছে…', 30000);
+  const blob = await zip(files), name = `${(st.p.name || 'project').replace(/[\\/:*?"<>|]+/g, ' ').trim()}.tilawat`;
+  const where = await saveBlob(blob, name); window.__lastProj = blob;
+  toast(`প্রজেক্ট ফাইল সেভ হয়েছে (${bnum((blob.size / 1048576).toFixed(1))} MB)${where ? ': ' + where : ''}। অন্য ফোন বা কম্পিউটারে এই ফাইল খুললেই সব আগের মতো আসবে।`, 7000);
+}
+function unzip(buf) { // store-only zip as written by zip()
+  const d = new DataView(buf), out = {}; let p = 0;
+  while (p + 30 <= buf.byteLength && d.getUint32(p, true) === 0x04034b50) {
+    const method = d.getUint16(p + 8, true), size = d.getUint32(p + 18, true), nl = d.getUint16(p + 26, true), xl = d.getUint16(p + 28, true);
+    const name = new TextDecoder().decode(new Uint8Array(buf, p + 30, nl)), start = p + 30 + nl + xl;
+    if (method !== 0) throw new Error('compressed');
+    out[name] = new Uint8Array(buf, start, size); p = start + size;
+  }
+  return out;
+}
+async function loadProjectBlob(file) {
+  const z = unzip(await file.arrayBuffer()); if (!z['project.json']) throw new Error('not a project');
+  const p = JSON.parse(new TextDecoder().decode(z['project.json']));
+  for (const [id, m] of Object.entries(p.media || {})) { const data = z['media/' + id]; if (data) await saveMediaBlob(id, new File([data], m.name || id, { type: m.type || '' })); }
+  pv.pause && pv.pause(); pv.dropElements && pv.dropElements(); st.media = {}; st.p = p; st.sel = null; resetHistory(); pv.resize();
+  const missing = await restoreMedia(); await saveNow(); emit('all'); fit(); $('pname').textContent = p.name || '';
+  toast(missing.length ? `খোলা হয়েছে, তবে কিছু ফাইল পাওয়া যায়নি: ${missing.join(', ')}` : `"${p.name}" প্রজেক্ট খোলা হয়েছে`, 5000);
+}
+function openProjectFile() {
+  const i = document.createElement('input'); i.type = 'file'; i.accept = '.tilawat,application/zip';
+  i.onchange = async () => { const f = i.files[0]; if (!f) return; try { toast('প্রজেক্ট খোলা হচ্ছে…', 60000); await loadProjectBlob(f); } catch (e) { console.warn(e); toast('এটা তেলাওয়াত স্টুডিওর প্রজেক্ট ফাইল নয়, বা ফাইলটা নষ্ট।'); } };
+  i.click();
+}
+Object.assign(window.__app, { openPalette, showMenu, clipMenu, addMarker, saveProjectFile, loadProjectBlob, openTab, setTheme, placeFtool });
+
+// ---------- inspector empty state: project summary + quick tips ----------
+function emptyInspector() {
+  const n = k => st.p.tracks.filter(t => t.kind === k).reduce((a, t) => a + t.clips.length, 0), d = projectDuration();
+  const kb = (k, l) => `<div><kbd>${k}</kbd>${l}</div>`;
+  return `<h2>প্রজেক্ট</h2><div class="tips">
+    <div>⏱ দৈর্ঘ্য: <b>${fmtTime(d)}</b> · মাপ ${bnum(st.p.w)}×${bnum(st.p.h)}</div>
+    <div>🎬 ভিডিও ${bnum(n('video'))} · 🎵 অডিও ${bnum(n('audio'))} · 🔤 লেখা ${bnum(n('text'))} · ⭐ স্টিকার ${bnum(n('gfx'))}</div>
+    <p class="hint" style="margin:4px 0 0">কোনো ক্লিপে চাপলে এখানে তার সব সেটিং আসবে। ক্লিপে <b>ডান-ক্লিক</b> করলে কাজের মেনু আসবে।</p>
+    <h4>দ্রুত কাজ</h4>${kb('Ctrl K', 'যেকোনো ফিচার খুঁজুন')}${kb('Space', 'চালান / থামান')}${kb('S', 'প্লেহেডে ভাগ করুন')}${kb('M', 'মার্কার দিন')}${kb('Ctrl D', 'ডুপ্লিকেট')}${kb('Ctrl Z', 'আগের মতো')}${kb('Del', 'মুছুন')}
+  </div>`;
+}
+
+// ---------- audio-only projects: scrolling waveform instead of a black box ----------
+const awave = $('awave');
+function hasVisual() { return st.p.tracks.some(t => t.kind !== 'audio' && t.clips.length); }
+function drawAudioView() {
+  const show = !hasVisual() && st.p.tracks.some(t => t.kind === 'audio' && t.clips.length);
+  awave.hidden = !show; if (!show) return;
+  const r = awave.getBoundingClientRect(), dpr = devicePixelRatio || 1, W = Math.max(1, r.width), H = Math.max(1, r.height);
+  if (awave.width !== Math.round(W * dpr) || awave.height !== Math.round(H * dpr)) { awave.width = Math.round(W * dpr); awave.height = Math.round(H * dpr); }
+  const g = awave.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+  const light = document.body.classList.contains('light'), span = 12, t0 = st.t - span / 2, mid = H * .46, amp = H * .34;
+  const cs = getComputedStyle(document.body), acc = cs.getPropertyValue('--acc').trim() || '#2ec4b6', acc2 = cs.getPropertyValue('--acc2').trim() || '#f2c14e';
+  const val = t => { let v = 0; for (const tr of st.p.tracks) { if (tr.kind !== 'audio' || tr.muted) continue; for (const c of tr.clips) { if (t < c.start || t >= c.start + c.dur) continue; const pk = st.media[c.media]?.peaks; if (!pk) continue; const i = Math.floor(((c.in || 0) + (t - c.start) * (c.speed || 1)) * pk.perSec); v = Math.max(v, (pk.p[i] || 0) * (c.vol ?? 1) * (tr.vol ?? 1)); } } return Math.min(1, v); };
+  const step = 3; let lvl = 0;
+  for (let x = 0; x < W; x += step) {
+    const t = t0 + x / W * span, v = val(t), h = Math.max(1, v * amp), past = x < W / 2;
+    g.fillStyle = past ? acc : (light ? '#b9aecb' : '#5b5070'); g.globalAlpha = past ? .95 : .8;
+    g.fillRect(x, mid - h, step - 1, h * 2);
+    if (Math.abs(x - W / 2) < step * 2) lvl = Math.max(lvl, v);
+  }
+  g.globalAlpha = 1; g.fillStyle = acc2; g.fillRect(W / 2 - 1, mid - amp - 14, 2, amp * 2 + 28);
+  // level meter + time
+  const mw = Math.min(360, W * .5), mx = (W - mw) / 2, my = H * .86;
+  g.fillStyle = light ? '#d6cfe0' : '#2d2638'; g.fillRect(mx, my, mw, 10);
+  const lg = g.createLinearGradient(mx, 0, mx + mw, 0); lg.addColorStop(0, '#3ecf8e'); lg.addColorStop(.7, acc2); lg.addColorStop(1, '#ff5d5d');
+  g.fillStyle = lg; g.fillRect(mx, my, mw * lvl, 10);
+  g.fillStyle = light ? '#1e1828' : '#f1ecf6'; g.font = `${Math.round(Math.max(15, H * .055))}px Kalpurush, sans-serif`; g.textAlign = 'center';
+  g.fillText(`${fmtTime(st.t)}  ·  ${st.p.name || 'অডিও প্রজেক্ট'}`, W / 2, H * .13);
+}
+awave.addEventListener('click', () => $('bPlay').click());
+onChange(() => requestAnimationFrame(drawAudioView));
+new ResizeObserver(() => drawAudioView()).observe($('stage'));
+{ let last = -1; (function loop() { if (!awave.hidden && st.t !== last) { last = st.t; drawAudioView(); } requestAnimationFrame(loop); })(); }
+Object.assign(window.__app, { drawAudioView });
