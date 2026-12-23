@@ -18,7 +18,8 @@ import { ensureAi } from './denoise.js';
 import { parseLocal, askClaude, SURA_BN } from './command.js';
 import { loadIndex, loadSurah, envelope, speechSegments, align, wrap, letters, arDigits, bnDigits, TAAWWUDH, TAAWWUDH_BN } from './ayah.js';
 import { TRANS, TRANS_ICON, prevTouching } from './trans.js';
-import { STICKERS, STICKER_CATS, SHAPES, ANIM_IN, ANIM_HOLD, ANIM_OUT, newGfx, gfxCorners, toLocal, tileSVG, gfxLabel } from './gfx.js';
+import { STICKERS, STICKER_CATS, SHAPES, ANIM_IN, ANIM_HOLD, ANIM_OUT, newGfx, gfxCorners, toLocal, tileSVG, gfxLabel, boxed } from './gfx.js';
+import { VIZ, BACKS, vizTile } from './viz.js';
 import { exportVideo, exportAudio, exportStill, saveBlob, capabilities, audioFormats, grabFrames } from './export.js';
 import { THUMB_TPL, THUMB_SIZES, thumbDefaults, drawThumb, frameScore, thumbBlob } from './thumb.js';
 
@@ -888,7 +889,7 @@ ov.addEventListener('pointermove', e => {
     const b = toLocal(c0, W, H, od.p0.x, od.p0.y).b;
     if (od.mode === 'move') { c.x = clamp(c0.x + dx / W, -.2, 1.2); c.y = clamp(c0.y + dy / H, -.2, 1.2); }
     else if (od.mode === 'rotate') { let a = Math.atan2(p.x - b.cx, -(p.y - b.cy)) * 180 / Math.PI; if (e.shiftKey) a = Math.round(a / 15) * 15; c.rot = Math.round(a); }
-    else if (c.gfx === 'shape') { const L = toLocal(c0, W, H, p.x, p.y); c.w = clamp(2 * Math.abs(L.x) / W, .005, 2); c.h = clamp(2 * Math.abs(L.y) / H, .005, 2); }
+    else if (boxed(c)) { const L = toLocal(c0, W, H, p.x, p.y); c.w = clamp(2 * Math.abs(L.x) / W, .005, 2); c.h = clamp(2 * Math.abs(L.y) / H, .005, 2); }
     else { const d0 = Math.hypot(od.p0.x - b.cx, od.p0.y - b.cy), d1 = Math.hypot(p.x - b.cx, p.y - b.cy); c.size = clamp(c0.size * d1 / Math.max(1, d0), .02, 2); }
     pv.draw(); drawOverlay(); return;
   }
@@ -1275,6 +1276,8 @@ Object.assign(window.__app || (window.__app = {}), { rangeOp, setRange, pasteRan
 let gfxCat = 'all';
 function renderGfxPanel() {
   $('gfxShapes').innerHTML = Object.entries(SHAPES).map(([k, s]) => `<button class="mt" data-k="${k}" data-g="shape" title="${s.l}">${tileSVG('shape', k)}<span>${s.l}</span></button>`).join('');
+  $('gfxViz').innerHTML = Object.entries(VIZ).map(([k, s]) => `<button class="mt" data-k="${k}" data-g="viz" title="${s.l}">${vizTile('viz', k)}<span>${s.l}</span></button>`).join('');
+  $('gfxBg').innerHTML = Object.entries(BACKS).map(([k, s]) => `<button class="mt" data-k="${k}" data-g="bg" title="${s.l}">${vizTile('bg', k)}<span>${s.l}</span></button>`).join('') + `<button class="mt" data-k="bar" data-g="prog" title="অগ্রগতি বার">${vizTile('prog')}<span>অগ্রগতি বার</span></button>`;
   $('gfxCats').innerHTML = Object.entries(STICKER_CATS).map(([k, l]) => `<button data-c="${k}" class="${k === gfxCat ? 'on' : ''}">${l}</button>`).join('');
   $('gfxStickers').innerHTML = Object.entries(STICKERS).filter(([, s]) => gfxCat === 'all' || s.cat === gfxCat).map(([k, s]) => `<button class="mt" data-k="${k}" data-g="sticker" title="${s.l}">${tileSVG('sticker', k)}<span>${s.l}</span></button>`).join('');
 }
@@ -1282,14 +1285,23 @@ renderGfxPanel();
 $('gfxCats').addEventListener('click', e => { const b = e.target.closest('[data-c]'); if (b) { gfxCat = b.dataset.c; renderGfxPanel(); } });
 function gfxTrack(sub, clip) {
   let tr = st.p.tracks.find(t => t.kind === 'gfx' && t.sub === sub && !t.locked && !t.clips.some(c => c.start < clip.start + clip.dur && clip.start < c.start + c.dur));
-  if (!tr) { tr = mkTrack('gfx'); tr.sub = sub; insertTrack(tr); tr.name = `${sub === 'shape' ? 'শেপ' : 'স্টিকার'} ${bnum(st.p.tracks.filter(t => t.kind === 'gfx' && t.sub === sub).length)}`; }
+  if (!tr) {
+    tr = mkTrack('gfx'); tr.sub = sub; insertTrack(tr);
+    const nm = { shape: 'শেপ', sticker: 'স্টিকার', viz: 'ভিজ্যুয়ালাইজার', bg: 'পটভূমি', prog: 'অগ্রগতি' }[sub] || 'স্টিকার';
+    tr.name = `${nm} ${bnum(st.p.tracks.filter(t => t.kind === 'gfx' && t.sub === sub).length)}`;
+    if (sub === 'bg') { // a background sits under every picture: move its layer just above the sound layers
+      const T = st.p.tracks; T.splice(T.indexOf(tr), 1); let i = T.findIndex(t => (t.kind === 'gfx' && t.sub === 'bg') || t.kind === 'audio'); if (i < 0) i = T.length; T.splice(i, 0, tr);
+    }
+  }
   return tr;
 }
 function addGfx(kind, key, extra = {}) {
-  const whole = kind === 'shape' && (key === 'frame' || key === 'banner') && contentDuration() > 0;
+  const whole = ((kind === 'shape' && (key === 'frame' || key === 'banner')) || kind === 'viz' || kind === 'bg' || kind === 'prog') && contentDuration() > 0;
   const start = whole ? 0 : st.t, dur = whole ? contentDuration() : 5;
   const clip = { id: uid(), start, dur, fadeIn: 0, fadeOut: 0, ...newGfx(kind, key, extra) };
-  const tr = gfxTrack(kind === 'shape' ? 'shape' : 'sticker', clip); addClip(tr, clip);
+  const tr = gfxTrack(['shape', 'viz', 'bg', 'prog'].includes(kind) ? kind : 'sticker', clip); addClip(tr, clip);
+  if (kind === 'bg' && st.p.tracks.some(t => t.kind === 'video' && t.clips.length)) toast('পটভূমি ভিডিওর নিচে বসেছে, তাই ভিডিও থাকলে সেটাই দেখা যাবে। শুধু অডিও হলে পটভূমি পুরো পর্দায় দেখা যাবে।', 6000);
+  if (kind === 'viz' && !st.p.tracks.some(t => (t.kind === 'audio' || t.kind === 'video') && t.clips.length)) toast('ভিজ্যুয়ালাইজার শব্দ শুনে নড়ে। আগে অডিও বা ভিডিও যোগ করুন।', 6000);
   if (kind === 'shape' && key === 'banner') { // a lower-third: two lines of text on top of the banner
     const name = st.p.name && st.p.name !== 'নতুন প্রজেক্ট' ? st.p.name : 'আপনার শিরোনাম';
     placeOnFreeTrack('text', { ...baseText(), start, dur, text: name, x: clip.x, y: clip.y - clip.h * .22, size: 36, fadeIn: .5, fadeOut: .5 });
@@ -1307,9 +1319,16 @@ $('gfxImg').addEventListener('change', async e => {
 });
 function gfxFields(c, tr, fields, live) {
   const P = (k, d) => ({ get: () => c[k] ?? d, set: v => c[k] = v }), pct = { fmt: v => Math.round(v * 100), u: '%' };
-  const shape = c.gfx === 'shape', lineLike = shape && (c.key === 'line' || c.key === 'arrow' || c.key === 'frame' || c.key === 'octa' || c.key === 'arch');
+  const shape = boxed(c) || c.gfx === 'bg', lineLike = shape && (c.key === 'line' || c.key === 'arrow' || c.key === 'frame' || c.key === 'octa' || c.key === 'arch');
   const second = c.gfx === 'image' ? 'বর্ডারের রং' : (shape && c.key === 'banner') ? 'পাশের দাগের রং' : (STICKERS[c.key]?.B || STICKERS[c.key]?.pill) ? 'দ্বিতীয় রং' : 'বর্ডারের রং';
   const radius = c.gfx === 'image' || (shape && ['rect', 'round', 'banner', 'frame'].includes(c.key));
+  if (c.gfx === 'viz') fields.push({ t: 'head', l: '🎵 ভিজ্যুয়ালাইজার' }, { t: 'sel', l: 'ধরন', o: Object.entries(VIZ).map(([k, v]) => [k, v.l]), get: () => c.key, set: v => c.key = v },
+    { t: 'pair', f: [{ t: 'range', l: 'সংবেদনশীলতা', min: .3, max: 3, step: .05, fmt: v => Math.round(v * 100), u: '%', get: () => c.gain ?? 1, set: v => c.gain = v }, { t: 'range', l: 'বারের সংখ্যা', min: 12, max: 128, step: 4, get: () => c.n || (c.key === 'circle' ? 64 : c.key === 'dots' ? 24 : 48), set: v => c.n = v }] },
+    { t: 'hint', l: 'রং দুটো মিলে ঢাল (গ্রেডিয়েন্ট) হয়। তেলাওয়াত জোরে হলে বার বড় হয়; খুব ছোট দেখালে সংবেদনশীলতা বাড়ান।' });
+  if (c.gfx === 'bg') fields.push({ t: 'head', l: '🌌 পটভূমি' }, { t: 'sel', l: 'ধরন', o: Object.entries(BACKS).map(([k, v]) => [k, v.l]), get: () => c.key, set: v => c.key = v },
+    { t: 'pair', f: [{ t: 'range', l: 'গতি', min: 0, max: 4, step: .1, fmt: v => Math.round(v * 100), u: '%', get: () => c.speed ?? 1, set: v => c.speed = v }, { t: 'range', l: 'ঘনত্ব', min: .3, max: 3, step: .1, fmt: v => Math.round(v * 100), u: '%', get: () => c.dens ?? 1, set: v => c.dens = v }] },
+    ...(c.key === 'night' ? [{ t: 'chk', l: 'চাঁদ দেখান', get: () => c.moon !== false, set: v => { if (v) delete c.moon; else c.moon = false; } }] : []));
+  if (c.gfx === 'prog') fields.push({ t: 'head', l: '⏱ অগ্রগতি বার' }, { t: 'hint', l: 'ক্লিপের শুরু থেকে শেষ পর্যন্ত ভরে ওঠে। টাইমলাইনে কিনারা টেনে কোন অংশের অগ্রগতি দেখাবে ঠিক করুন।' });
   fields.push({ t: 'head', l: 'রং ও ধরন' });
   fields.push({ t: 'pair', f: [c.gfx === 'image' ? { t: 'hint', l: '' } : { t: 'color', l: lineLike ? 'রেখার রং' : 'মূল রং', ...P('fill', '#2ec4b6') }, { t: 'color', l: second, ...P('stroke', '#ffffff') }] });
   fields.push({ t: 'pair', f: [{ t: 'range', l: lineLike ? 'রেখার মোটা' : 'বর্ডার', min: 0, max: 40, step: 1, u: '', ...P('bw', 0) }, radius ? { t: 'range', l: 'গোল কোণ', min: 0, max: 100, step: 1, u: '%', ...P('radius', 0) } : { t: 'hint', l: '' }] });
@@ -1581,6 +1600,9 @@ function commands() {
   add('ভিডিও', '৯:১৬ শর্টস বানান (ঝাপসা পটভূমিসহ)', () => { makeVertical(); for (const tr of st.p.tracks) if (tr.kind === 'video') for (const c of tr.clips) c.fit = 'blur'; commit('all'); pv.resize(); pv.draw(); }, '', 'shorts reels vertical');
   add('ভিডিও', '৯:১৬ শর্টস বানান (পাশ কেটে ফ্রেম ভরা)', () => makeVertical(), '', 'shorts reels vertical crop');
   add('ভিডিও', 'থাম্বনেইল বানান', () => openTab('thumb'), '', 'thumbnail');
+  for (const [k, v] of Object.entries(VIZ)) add('যোগ করুন', `অডিও ভিজ্যুয়ালাইজার: ${v.l}`, () => addGfx('viz', k), '', 'visualizer audio bars wave');
+  for (const [k, v] of Object.entries(BACKS)) add('যোগ করুন', `চলমান পটভূমি: ${v.l}`, () => addGfx('bg', k), '', 'background animated');
+  add('যোগ করুন', 'অগ্রগতি বার', () => addGfx('prog', 'bar'), '', 'progress bar');
   add('ভিডিও', 'ছবির ভেতরে ছবি (PiP) বানান', () => { const f = needSel(); if (f && f.track.kind === 'video') makePip(f, 'br'); else if (f) toast('একটা ভিডিও বা ছবির ক্লিপ বাছুন।'); }, '', 'pip picture in picture');
   add('ভিডিও', 'সবুজ পর্দা সরান (ক্রোমা কি)', () => { const f = needSel(); if (f && f.track.kind === 'video') toggleKey(f.clip); else if (f) toast('একটা ভিডিও বা ছবির ক্লিপ বাছুন।'); }, '', 'green screen chroma key');
   for (const [k, t] of Object.entries(TEMPLATES)) add('টেমপ্লেট', `টেমপ্লেট: ${t.l}`, () => applyTemplate({ ...t, key: k }), '', 'template');
@@ -1786,9 +1808,15 @@ function applyTemplate(t) {
     }
   }
   if (t.title) tplTitle(t);
-  pv.resize(); commit('all'); pv.refresh(); pv.draw(); fit(); renderTplGrid();
+  pv.resize(); if (t.extras && contentDuration() > 0) for (const [k, key] of t.extras) {
+    if (st.p.tracks.some(tr => tr.kind === 'gfx' && tr.clips.some(c => c.gfx === k))) continue;
+    const clip = { id: uid(), start: 0, dur: contentDuration(), fadeIn: 0, fadeOut: 0, ...newGfx(k, key) }; addClip(gfxTrack(k, clip), clip);
+  }
+  commit('all'); pv.refresh(); pv.draw(); fit(); renderTplGrid();
   const tips = [];
-  if (!vids.length && !t.audio) tips.push('এখন ভিডিও বা ছবি যোগ করুন');
+  if (!vids.length && !t.audio && !t.extras) tips.push('এখন ভিডিও বা ছবি যোগ করুন');
+  if (t.extras && contentDuration() <= 0) tips.push('আগে তেলাওয়াতের অডিও দিন, তারপর আবার এই টেমপ্লেট বাছুন, তাহলে পটভূমি ও ভিজ্যুয়ালাইজার পুরো দৈর্ঘ্যে বসবে');
+  else if (t.extras) tips.push('পটভূমি, নড়া বৃত্ত আর অগ্রগতি বার বসানো হয়েছে');
   if (t.style && !p.tracks.some(tr => tr.auto)) tips.push('"লেখা" প্যানেল থেকে আয়াত বসালে এই ধরনেই বসবে');
   if (t.audio) tips.push('এক্সপোর্টে MP3 বা WAV বেছে নিন');
   toast(`"${t.l}" টেমপ্লেট বসানো হয়েছে।${tips.length ? ' ' + tips.join('। ') + '।' : ''}`, 6000);

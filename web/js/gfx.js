@@ -38,10 +38,15 @@ export const ANIM_IN = { '': 'নেই', fade: 'ধীরে আসা', pop: '
 export const ANIM_HOLD = { '': 'স্থির', float: 'হালকা দোলা (ওঠানামা)', pulse: 'ধুকধুক (বড়-ছোট)', swing: 'দুলুনি (এপাশ-ওপাশ)', spin: 'ঘুরতে থাকা', glow: 'জ্বলা-নেভা' };
 export const ANIM_OUT = { '': 'নেই', fade: 'ধীরে মিলিয়ে যাওয়া', shrink: 'ছোট হয়ে যাওয়া', slideD: 'নিচে নেমে যাওয়া', slideR: 'ডানে চলে যাওয়া' };
 
-export const gfxLabel = c => c.gfx === 'image' ? (st.p.media[c.media]?.name || 'ছবি') : c.gfx === 'shape' ? (SHAPES[c.key]?.l || 'শেপ') : (STICKERS[c.key]?.l || 'স্টিকার');
+import { VIZ, BACKS, PROG, drawViz, drawBack, drawProg } from './viz.js';
+export const boxed = c => c.gfx === 'shape' || c.gfx === 'viz' || c.gfx === 'prog';
+export const gfxLabel = c => c.gfx === 'viz' ? (VIZ[c.key]?.l || 'ভিজ্যুয়ালাইজার') : c.gfx === 'bg' ? (BACKS[c.key]?.l || 'পটভূমি') : c.gfx === 'prog' ? 'অগ্রগতি বার' : c.gfx === 'image' ? (st.p.media[c.media]?.name || 'ছবি') : c.gfx === 'shape' ? (SHAPES[c.key]?.l || 'শেপ') : (STICKERS[c.key]?.l || 'স্টিকার');
 
 // new clip for a library item
 export function newGfx(kind, key, extra = {}) {
+  if (kind === 'viz') { const v = VIZ[key]; return { gfx: 'viz', key, x: .5, y: v.y, w: v.w, h: v.h, rot: 0, fill: '#f2c14e', stroke: '#ffffff', opacity: .95, shadow: 20, gain: 1, anim: { in: 'fade', hold: '', out: 'fade' }, ...extra }; }
+  if (kind === 'bg') { const v = BACKS[key]; return { gfx: 'bg', key, x: .5, y: .5, w: 1, h: 1, rot: 0, fill: v.fill, stroke: v.stroke, opacity: 1, shadow: 0, speed: 1, dens: 1, anim: { in: 'fade', hold: '', out: 'fade' }, ...extra }; }
+  if (kind === 'prog') return { gfx: 'prog', key: 'bar', x: .5, y: .965, w: .9, h: .012, rot: 0, fill: '#f2c14e', stroke: '#ffffff', opacity: .9, shadow: 0, anim: { in: 'fade', hold: '', out: 'fade' }, ...extra };
   if (kind === 'shape') {
     const s = SHAPES[key];
     return { gfx: 'shape', key, x: s.x ?? .5, y: s.y ?? .5, w: s.w, h: s.h, rot: 0, fill: s.fill, stroke: s.stroke || '#ffffff', bw: s.bw ?? 0, radius: s.radius ?? 0, opacity: s.opacity ?? 1, shadow: s.shadow ?? 0, anim: { in: 'fade', hold: '', out: 'fade' }, ...extra };
@@ -57,7 +62,8 @@ function aspect(c) {
 // base box in pixels (before animation): centre, width, height, rotation (radians)
 export function gfxBox(c, W, H) {
   let w, h;
-  if (c.gfx === 'shape') { w = (c.w || .2) * W; h = (c.h || .2) * H; }
+  if (c.gfx === 'bg') { w = W; h = H; }
+  else if (boxed(c)) { w = (c.w || .2) * W; h = (c.h || .2) * H; }
   else { h = (c.size || .2) * H; w = h * aspect(c); }
   return { cx: (c.x ?? .5) * W, cy: (c.y ?? .5) * H, w: Math.max(2, w), h: Math.max(2, h), rot: (c.rot || 0) * Math.PI / 180 };
 }
@@ -169,11 +175,14 @@ function drawSticker(ctx, c, w, h, S) {
 export function drawGfx(ctx, c, t, W, H) {
   const s = animAt(c, t), a = (c.opacity ?? 1) * s.alpha; if (a <= .001 || s.k <= .001) return;
   const b = gfxBox(c, W, H), S = H / 720;
+  if (c.gfx === 'bg') { ctx.save(); ctx.globalAlpha = a; drawBack(ctx, c, t, W, H); ctx.restore(); return; }
   ctx.save();
   ctx.globalAlpha = a;
   ctx.translate(b.cx + s.dx * W, b.cy + s.dy * H); ctx.rotate(b.rot + s.rot); ctx.scale(s.k, s.k);
   if (c.shadow) { ctx.shadowColor = `rgba(0,0,0,${Math.min(.85, c.shadow / 100)})`; ctx.shadowBlur = 18 * S * c.shadow / 50; ctx.shadowOffsetY = 5 * S; }
   if (c.gfx === 'shape') drawShape(ctx, c, b.w, b.h, S);
+  else if (c.gfx === 'viz') drawViz(ctx, c, t, b.w, b.h, S);
+  else if (c.gfx === 'prog') drawProg(ctx, c, t, b.w, b.h, S);
   else if (c.gfx === 'image') {
     const img = st.media[c.media]?.img;
     if (img) {

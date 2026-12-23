@@ -9,6 +9,7 @@ export const TEMPLATES = {
     style: { ayY: .5, arColor: '#ffffff', bnColor: '#ffffff', hl: 'color', hlColor: '#7ee0d4', hlBox: false, bg: '', bgA: .5 } },
   still: { l: 'ছবির ওপর তেলাওয়াত', d: 'একটা ছবি + অডিও, ধীরে জুম', w: 1920, h: 1080, fit: 'cover', kf: 'zoomIn', enh: 'haram', fade: 1.5,
     style: { ayY: .5, arColor: '#ffffff', bnColor: '#ffffff', hl: 'color', hlColor: '#f2c14e', hlBox: true, bg: '#000000', bgA: .35 } },
+  night: { l: 'রাতের তেলাওয়াত (ভিজ্যুয়াল)', d: 'শুধু অডিও · তারাভরা আকাশ, নড়া বৃত্ত', w: 1920, h: 1080, enh: 'taraweeh', fade: 1.5, title: true, extras: [['bg', 'night'], ['viz', 'circle'], ['prog', 'bar']], style: { ayY: .2, bnY: .84, arColor: '#ffffff', bnColor: '#f3e9cf', hl: 'color', hlColor: '#f2c14e', hlBox: false, bg: '', bgA: .5 } },
   audio: { l: 'শুধু অডিও তেলাওয়াত', d: 'MP3 · বড় গম্বুজের সাউন্ড', w: 1280, h: 720, enh: 'haram', fade: 1, audio: true, style: null },
   podcast: { l: 'কথা / পডকাস্ট', d: 'পরিষ্কার কণ্ঠ, ব্যাকগ্রাউন্ড নিজে নিচু', w: 1920, h: 1080, fit: 'contain', enh: 'podcast', fade: .5, duck: 15,
     style: { ayY: .8, arColor: '#ffffff', bnColor: '#ffffff', hl: '', hlColor: '#f2c14e', hlBox: false, bg: '#000000', bgA: .5 } },
