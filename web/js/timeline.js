@@ -50,7 +50,7 @@ export function render() {
   inner.style.width = width + 'px';
   rowsEl.innerHTML = st.p.tracks.map(tr => {
     const vis = tr.kind !== 'audio', aud = tr.kind === 'audio' || tr.kind === 'video';
-    return `<div class="tl-row k-${tr.kind}${tr.locked ? ' locked' : ''}" data-track="${tr.id}">
+    return `<div class="tl-row k-${tr.kind}${tr.locked ? ' locked' : ''}${st.selTrack === tr.id ? ' tsel' : ''}" data-track="${tr.id}">
       <div class="tl-head${st.selTrack === tr.id ? ' sel' : ''}" data-track="${tr.id}">
         <button class="tl-name" data-act="track" title="ট্র্যাক সেটিং">${esc(tr.name)}</button>
         <div class="tl-btns">

@@ -306,3 +306,4 @@ body.light #awave{background:radial-gradient(ellipse at 50% 40%,#ffffff,#e3dcec)
 #empty .tbtn{pointer-events:auto}
 
 .preset{position:relative}.preset.mine{border-color:var(--acc2,#f2c14e)}.preset .x{position:absolute;top:4px;right:6px;font-size:11px;opacity:.6;padding:2px 4px}.preset .x:hover{opacity:1;color:#ff6b6b}
+.tl-row.tsel .clip{outline:2px solid #f2c14e;outline-offset:-2px}.tl-row.tsel .tl-lane{background:rgba(242,193,78,.06)}

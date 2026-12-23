@@ -237,7 +237,8 @@ $('aySura').onchange = () => {
   $('ayFrom').max = $('ayTo').max = v; $('ayFrom').value = 1; $('ayTo').value = '';
   $('ayBas').checked = n !== 9 && n !== 1; $('ayBas').disabled = n === 1;
 };
-$('ayFrom').onchange = () => { $('ayBas').checked = +$('ayFrom').value === 1 && +$('aySura').value !== 9 && +$('aySura').value !== 1; };
+// many reciters say bismillah even when starting mid-surah, so the box keeps the user's choice
+$('ayFrom').onchange = () => { if (+$('aySura').value === 9 || +$('aySura').value === 1) $('ayBas').checked = false; };
 const ayCtx = document.createElement('canvas').getContext('2d');
 function ayLines(text, font, size, maxLines, minSize) {
   const W = st.p.w, H = st.p.h, maxW = W * .9;
@@ -708,6 +709,26 @@ function renderInspector(force) {
     if (fld && /শুরু|দৈর্ঘ্য|ধীরে|লেখা/.test(fld.l)) renderTL();
   });
 }
+// whole-layer actions: the clips go, or the layer goes with them
+async function clearTrack(tr) {
+  if (!tr.clips.length) return toast('এই লেয়ারে কোনো ক্লিপ নেই।');
+  if (tr.locked) return toast('লেয়ারটা লক করা। আগে আনলক করুন।');
+  if (!await confirmBox(`"${tr.name}" লেয়ারের ${bnum(tr.clips.length)}টি ক্লিপ সব মুছবেন? লেয়ারটা থেকে যাবে।`)) return;
+  tr.clips = []; st.sel = null; commit('all'); pv.refresh(); toast('লেয়ারের সব ক্লিপ মুছে ফেলা হয়েছে। ফেরাতে Ctrl+Z।');
+}
+async function deleteTrack(tr) {
+  if (tr.locked) return toast('লেয়ারটা লক করা। আগে আনলক করুন।');
+  if (tr.clips.length && !await confirmBox(`"${tr.name}" লেয়ার আর এর ${bnum(tr.clips.length)}টি ক্লিপ মুছবেন?`)) return;
+  st.p.tracks.splice(st.p.tracks.indexOf(tr), 1); st.selTrack = null; st.sel = null; commit('all'); pv.refresh(); toast('লেয়ার মুছে ফেলা হয়েছে। ফেরাতে Ctrl+Z।');
+}
+function trackMenu(tr) {
+  return [{ ic: 'fit', l: 'পুরো লেয়ার বাছাই করুন', run: () => { st.selTrack = tr.id; st.sel = null; emit('select'); renderTL(); } },
+    { ic: 'del', l: `লেয়ারের সব ক্লিপ মুছুন (${bnum(tr.clips.length)}টি)`, bad: true, run: () => clearTrack(tr) },
+    { ic: 'del', l: 'পুরো লেয়ার মুছে ফেলুন', bad: true, run: () => deleteTrack(tr) }, '-',
+    { ic: 'text', l: tr.hidden ? 'লেয়ার দেখান' : 'লেয়ার লুকান', run: () => { tr.hidden = !tr.hidden; commit('tracks'); pv.draw(); } },
+    { ic: 'lock', l: tr.locked ? 'আনলক করুন' : 'লক করুন', run: () => { tr.locked = !tr.locked; commit('tracks'); } },
+    { ic: 'up', l: 'উপরে সরান', run: () => moveTrack(tr, -1) }, { ic: 'down', l: 'নিচে সরান', run: () => moveTrack(tr, 1) }];
+}
 function trackInspector(tr, body) {
   const fields = [{ t: 'text', l: 'নাম', get: () => tr.name, set: v => tr.name = v }];
   if (tr.kind === 'audio' || tr.kind === 'video') fields.push({ t: 'range', l: 'ট্র্যাকের ভলিউম', min: 0, max: 2, step: .01, get: () => tr.vol ?? 1, set: v => tr.vol = v, fmt: v => Math.round(v * 100), u: '%' });
@@ -718,6 +739,7 @@ function trackInspector(tr, body) {
     if (tr.clips.length && !await confirmBox(`"${tr.name}" ট্র্যাক আর এর ${tr.clips.length}টি ক্লিপ মুছবেন?`)) return;
     st.p.tracks.splice(st.p.tracks.indexOf(tr), 1); st.selTrack = null; commit('all'); pv.refresh();
   }]] });
+  fields.push({ t: 'head', l: '🗑 পুরো লেয়ার' }, { t: 'hint', l: 'Delete চাপলে এই লেয়ারের সব ক্লিপ মুছে যাবে। ভুল হলে Ctrl+Z।' }, { t: 'btns', b: [[`সব ক্লিপ মুছুন (${bnum(tr.clips.length)}টি)`, () => clearTrack(tr)], ['পুরো লেয়ার মুছে ফেলুন', () => deleteTrack(tr)]] });
   body.innerHTML = `<h2>ট্র্যাক</h2><p class="hint">${KIND_NAMES[tr.kind]} লেয়ার। উপরের লেয়ার নিচের লেয়ারের উপরে দেখা যায়।</p><div class="form">${formHTML(fields, 'tk')}</div>`;
   bindForm(fields, 'tk', (final, f) => { if (final) { commit('tracks'); if (f && f.l.startsWith('ডাকিং')) pv.refresh(); } else pv.trackVolume(tr); });
 }
@@ -753,7 +775,7 @@ function splitSel() {
   else for (const tr of st.p.tracks) { if (tr.locked) continue; for (const c of tr.clips.slice()) if (t > c.start + .03 && t < c.start + c.dur - .03 && splitClip(c.id, t)) done++; }
   if (done) { commit('clips'); pv.refresh(); toast('কাটা হয়েছে'); } else toast('প্লেহেড কোনো ক্লিপের মাঝখানে রাখুন');
 }
-function deleteSel() { const f = selTarget(); if (!f || f.track.locked) return; removeClip(f.clip.id); st.sel = null; commit('all'); pv.refresh(); }
+function deleteSel() { if (!st.sel && st.selTrack) { const tr = st.p.tracks.find(t => t.id === st.selTrack); if (tr) return clearTrack(tr); } const f = selTarget(); if (!f || f.track.locked) return; removeClip(f.clip.id); st.sel = null; commit('all'); pv.refresh(); }
 function copySel() { const f = selTarget(); if (!f) return; st.clipboard = { kind: f.track.kind, clip: JSON.parse(JSON.stringify(f.clip)) }; toast('কপি হয়েছে, প্লেহেড সরিয়ে পেস্ট করুন'); }
 function paste() {
   if (!st.clipboard) return toast('আগে কোনো ক্লিপ কপি করুন');
@@ -1401,6 +1423,7 @@ const UI_IC = {
   split: '<path d="M12 3v18"/><path d="M5 8l-3 4 3 4M19 8l3 4-3 4"/>', copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
   cut: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/>',
   paste: '<rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   dup: '<rect x="3" y="3" width="12" height="12" rx="2"/><rect x="9" y="9" width="12" height="12" rx="2"/>', del: '<path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15"/>',
   fi: '<path d="M3 20L21 4v16z"/>', fo: '<path d="M3 4l18 16H3z"/>', mute: '<path d="M11 5L6 9H2v6h4l5 4zM22 9l-6 6M16 9l6 6"/>',
   vol: '<path d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/>', up: '<path d="M12 19V5M5 12l7-7 7 7"/>', down: '<path d="M12 5v14M5 12l7 7 7-7"/>',
@@ -1500,9 +1523,12 @@ tlRoot.addEventListener('contextmenu', e => {
   if (mk) { const m = st.p.markers[+mk.dataset.i]; return showMenu(e.clientX, e.clientY, [
     { ic: 'text', l: 'নাম বদলান', run: () => { const v = prompt('মার্কারের নাম', m.label); if (v != null) { m.label = v; commit('all'); } } },
     { ic: 'del', l: 'মার্কার মুছুন', bad: true, run: () => { st.p.markers.splice(+mk.dataset.i, 1); commit('all'); } }]); }
+  const hd = tg.closest('.tl-head[data-track]');
+  if (hd) { const tr = st.p.tracks.find(x => x.id === hd.dataset.track); if (tr) { st.selTrack = tr.id; st.sel = null; emit('select'); renderTL(); return showMenu(e.clientX, e.clientY, trackMenu(tr)); } }
   const ce = tg.closest('.clip[data-clip]');
   if (ce) { st.sel = ce.dataset.clip; st.selTrack = null; emit('select'); renderTL(); const f = findClip(st.sel); if (f) return showMenu(e.clientX, e.clientY, clipMenu(f, t)); }
-  if (tg.closest('.tl-lane, .tl-ruler, #tlRows')) showMenu(e.clientX, e.clientY, laneMenu(t));
+  const ln = tg.closest('.tl-lane[data-track]'), ltr = ln && st.p.tracks.find(x => x.id === ln.dataset.track);
+  if (tg.closest('.tl-lane, .tl-ruler, #tlRows')) showMenu(e.clientX, e.clientY, ltr ? [...laneMenu(t), '-', ...trackMenu(ltr)] : laneMenu(t));
 });
 $('overlay').addEventListener('contextmenu', e => {
   e.preventDefault(); const f = selTarget(); if (f && activeAt(f.clip, st.t)) showMenu(e.clientX, e.clientY, clipMenu(f, st.t));
