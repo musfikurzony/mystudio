@@ -611,6 +611,7 @@ function renderInspector(force) {
       const K = side => ({ t: 'range', l: 'ক্রপ: ' + { l: 'বাম', r: 'ডান', t: 'উপর', b: 'নিচ' }[side], min: 0, max: 45, step: 1, u: '%', get: () => Math.round(((c.crop || {})[side] || 0) * 100), set: v => { c.crop = { ...(c.crop || {}), [side]: v / 100 }; if (!c.crop.l && !c.crop.r && !c.crop.t && !c.crop.b) delete c.crop; } });
       fields.push({ t: 'head', l: 'ক্রপ (ছবির কিনারা কাটুন)' }, { t: 'pair', f: [K('l'), K('r')] }, { t: 'pair', f: [K('t'), K('b')] },
         { t: 'btns', b: [['ক্রপ মুছুন', () => { delete c.crop; commit('clips'); renderInspector(true); pv.draw(); }], ['৯:১৬ শর্টস/রিলস বানান', () => makeVertical()]] });
+      pipFields(c, f, fields); keyFields(c, fields);
     }
     if (c.in !== undefined) {
       const SPEEDS = [.25, .5, .75, 1, 1.25, 1.5, 2, 3, 4];
@@ -1416,6 +1417,7 @@ function clipMenu(f, t) {
     { ic: 'fi', l: c.fadeIn > 0 ? 'ফেড-ইন সরান' : 'ফেড-ইন দিন', run: () => setFade('in', f) }, { ic: 'fo', l: c.fadeOut > 0 ? 'ফেড-আউট সরান' : 'ফেড-আউট দিন', run: () => setFade('out', f) });
   if (snd) it.push({ ic: (c.vol ?? 1) > 0 ? 'mute' : 'vol', l: (c.vol ?? 1) > 0 ? 'নিঃশব্দ করুন' : 'শব্দ ফেরান', run: () => { c.vol = (c.vol ?? 1) > 0 ? 0 : 1; commit('clips'); pv.refresh(); } }, { ic: 'mosque', l: 'মসজিদের মতো সাউন্ড', run: mosqueSound });
   if (k === 'video') {
+    it.push({ ic: 'fit', l: 'ছবির ভেতরে ছবি (PiP) বানান', run: () => makePip(f, 'br') }, { ic: 'blur', l: c.key ? 'সবুজ পর্দা বন্ধ' : 'সবুজ পর্দা সরান (ক্রোমা কি)', run: () => toggleKey(c) });
     if ((c.vol ?? 1) > 0) it.push({ ic: 'detach', l: 'শব্দ আলাদা ট্র্যাকে নিন', run: () => detachAudio(c) });
     it.push({ ic: 'blur', l: c.fit === 'blur' ? 'পটভূমি ঝাপসা বন্ধ' : 'ফাঁকা জায়গা ঝাপসা ছবিতে ভরান', run: () => { c.fit = c.fit === 'blur' ? 'contain' : 'blur'; commit('clips'); pv.draw(); } });
   }
@@ -1491,6 +1493,8 @@ function commands() {
   add('ভিডিও', '৯:১৬ শর্টস বানান (ঝাপসা পটভূমিসহ)', () => { makeVertical(); for (const tr of st.p.tracks) if (tr.kind === 'video') for (const c of tr.clips) c.fit = 'blur'; commit('all'); pv.resize(); pv.draw(); }, '', 'shorts reels vertical');
   add('ভিডিও', '৯:১৬ শর্টস বানান (পাশ কেটে ফ্রেম ভরা)', () => makeVertical(), '', 'shorts reels vertical crop');
   add('ভিডিও', 'থাম্বনেইল বানান', () => openTab('thumb'), '', 'thumbnail');
+  add('ভিডিও', 'ছবির ভেতরে ছবি (PiP) বানান', () => { const f = needSel(); if (f && f.track.kind === 'video') makePip(f, 'br'); else if (f) toast('একটা ভিডিও বা ছবির ক্লিপ বাছুন।'); }, '', 'pip picture in picture');
+  add('ভিডিও', 'সবুজ পর্দা সরান (ক্রোমা কি)', () => { const f = needSel(); if (f && f.track.kind === 'video') toggleKey(f.clip); else if (f) toast('একটা ভিডিও বা ছবির ক্লিপ বাছুন।'); }, '', 'green screen chroma key');
   for (const [k, t] of Object.entries(TEMPLATES)) add('টেমপ্লেট', `টেমপ্লেট: ${t.l}`, () => applyTemplate({ ...t, key: k }), '', 'template');
   for (const t of myTpls()) add('টেমপ্লেট', `টেমপ্লেট: ${t.l}`, () => applyTemplate(t), '', 'template');
   return L;
@@ -1607,7 +1611,7 @@ new ResizeObserver(() => drawAudioView()).observe($('stage'));
 Object.assign(window.__app, { drawAudioView });
 
 // ===================== word-by-word captions & keyframes =====================
-import { KF_PRESETS, kfSet, kfNear, kfValues, kfApplyPreset, kfKind, KF_PROPS } from './kf.js';
+import { KF_PRESETS, kfSet, kfNear, kfValues, kfApplyPreset, kfKind, KF_PROPS, kfAt } from './kf.js';
 const HL_MODES = [['', 'বন্ধ'], ['color', 'যে শব্দ পড়া হচ্ছে সেটা রঙিন'], ['sweep', 'কারাওকে: পড়া শব্দগুলো রঙিন হতে থাকে'], ['build', 'শব্দ একটা একটা করে আসে']];
 function wordFields(c, fields) {
   const P = (k, d) => ({ get: () => c[k] ?? d, set: v => c[k] = v });
@@ -1734,3 +1738,73 @@ $('tplSave').onclick = () => {
 $('emptyTpl').onclick = e => { e.stopPropagation(); openTab('project'); };
 renderTplGrid();
 Object.assign(window.__app, { applyTemplate: k => applyTemplate(TEMPLATES[k] ? { ...TEMPLATES[k], key: k } : myTpls().find(x => x.key === k)), captureTemplate, autoAyat, TEMPLATES });
+
+// ===================== green screen & picture-in-picture =====================
+import { guessKey } from './render.js';
+const PIP_POS = { tl: 'উপরে বামে', tr: 'উপরে ডানে', bl: 'নিচে বামে', br: 'নিচে ডানে', c: 'মাঝখানে' };
+function pipPlace(c, pos) {
+  const W = st.p.w, H = st.p.h, r = visualRect({ ...c, x: 0, y: 0 }, W, H); if (!r) return;
+  const m = Math.min(W, H) * .04, cx = pos === 'c' ? W / 2 : pos[1] === 'l' ? m + r.w / 2 : W - m - r.w / 2, cy = pos === 'c' ? H / 2 : pos[0] === 't' ? m + r.h / 2 : H - m - r.h / 2;
+  c.x = (cx - W / 2) / W; c.y = (cy - H / 2) / H; c.pip = pos;
+}
+function makePip(f, pos) {
+  const c = f.clip; let tr = f.track;
+  // a PiP needs a picture under it: move the clip to its own video track on top
+  const others = tr.clips.filter(x => x !== c);
+  if (others.length || st.p.tracks.findIndex(t => t.kind === 'video') !== st.p.tracks.indexOf(tr)) {
+    tr.clips = others; const n = mkTrack('video'); insertTrack(n); n.clips.push(c); tr = n;
+  }
+  if (c.fit === 'blur' || c.fit === 'cover' || c.fit === 'stretch') c.fit = 'contain';
+  c.scale = .32; c.round = c.round ?? 10; c.border = c.border ?? 3; c.borderColor = c.borderColor || '#ffffff'; c.pipShadow = c.pipShadow ?? 30;
+  pipPlace(c, pos); st.sel = c.id; commit('all'); pv.refresh(); pv.draw(); renderInspector(true);
+  const under = st.p.tracks.filter(t => t.kind === 'video' && t !== tr).some(t => t.clips.some(x => x.start < c.start + c.dur && c.start < x.start + x.dur));
+  toast(under ? 'ছবির ভেতরে ছবি বানানো হয়েছে। প্রিভিউতে টেনে জায়গা বদলান, কোণ টেনে বড়-ছোট করুন।' : 'PiP বানানো হয়েছে, তবে এর নিচে এখন কোনো ভিডিও নেই। পেছনের ভিডিও বা ছবি যোগ করুন।', 6000);
+}
+function pipFields(c, f, fields) {
+  const P = (k, d) => ({ get: () => c[k] ?? d, set: v => c[k] = v }), on = c.pip || c.round > 0 || c.border > 0;
+  fields.push({ t: 'head', l: '🖼 ছবির ভেতরে ছবি (PiP)' });
+  if (!on) { fields.push({ t: 'hint', l: 'এই ক্লিপকে বড় ভিডিওর এক কোণে ছোট করে দেখান। যেমন তেলাওয়াতের সময় আপনার মুখ এক কোণে, পেছনে মসজিদের ভিডিও।' }, { t: 'btns', b: [['PiP বানান (নিচে ডানে)', () => makePip(f, 'br')]] }); return; }
+  fields.push({ t: 'btns', b: Object.entries(PIP_POS).map(([k, l]) => [(c.pip === k ? '● ' : '') + l, () => { pipPlace(c, k); commit('clips'); pv.draw(); drawOverlay(); renderInspector(true); }]) },
+    { t: 'range', l: 'PiP-এর আকার', min: .1, max: .9, step: .01, get: () => c.scale ?? 1, set: v => { c.scale = v; if (c.pip) pipPlace(c, c.pip); }, fmt: v => Math.round(v * 100), u: '%' },
+    { t: 'pair', f: [{ t: 'range', l: 'গোল কোণ', min: 0, max: 100, step: 1, u: '%', ...P('round', 0) }, { t: 'range', l: 'ছায়া', min: 0, max: 80, step: 1, ...P('pipShadow', 0) }] },
+    { t: 'pair', f: [{ t: 'range', l: 'বর্ডার', min: 0, max: 12, step: .5, ...P('border', 0) }, { t: 'color', l: 'বর্ডারের রং', ...P('borderColor', '#ffffff') }] },
+    { t: 'btns', b: [['গোল (বৃত্ত)', () => { const m = st.p.media[c.media] || {}, w = m.w || 16, h = m.h || 9; c.crop = c.crop || {}; if (w > h) { const k = (1 - h / w) / 2; c.crop.l = c.crop.r = k; c.crop.t = c.crop.b = 0; } else if (h > w) { const k = (1 - w / h) / 2; c.crop.t = c.crop.b = k; c.crop.l = c.crop.r = 0; } c.round = 100; if (c.pip) pipPlace(c, c.pip); commit('clips'); pv.draw(); drawOverlay(); renderInspector(true); }], ['PiP বন্ধ (পুরো পর্দা)', () => { for (const k of ['pip', 'round', 'border', 'borderColor', 'pipShadow']) delete c[k]; c.scale = 1; c.x = 0; c.y = 0; commit('clips'); pv.draw(); renderInspector(true); }]] });
+}
+function toggleKey(c) {
+  if (c.key) { delete c.key; commit('clips'); pv.draw(); renderInspector(true); return toast('সবুজ পর্দা সরানো বন্ধ'); }
+  c.key = { color: '#00ff00', tol: 35, soft: 15, spill: 60 };
+  autoKey(c, true); commit('clips'); pv.draw(); renderInspector(true);
+}
+function autoKey(c, quiet) {
+  const src = pv.frameOf && pv.frameOf(c, Math.max(c.start, Math.min(c.start + c.dur - .05, st.t)));
+  const col = src && guessKey(src);
+  if (col) { c.key.color = col; if (!quiet) { commit('clips'); pv.draw(); renderInspector(true); } toast(`পর্দার রং পাওয়া গেছে (${col})। "সহনশীলতা" বাড়িয়ে-কমিয়ে কিনারা পরিষ্কার করুন।`, 5000); }
+  else toast('পর্দার রং নিজে থেকে বোঝা যায়নি। নিচে রং বেছে দিন, অথবা প্রিভিউতে চেপে পর্দার রং তুলে নিন।', 6000);
+}
+let keyPick = null;
+function keyFields(c, fields) {
+  const K = (k, d) => ({ get: () => c.key[k] ?? d, set: v => c.key[k] = v });
+  fields.push({ t: 'head', l: '🟩 সবুজ পর্দা (ক্রোমা কি)' });
+  if (!c.key) { fields.push({ t: 'hint', l: 'সবুজ বা নীল কাপড়ের সামনে রেকর্ড করা ভিডিওর পর্দা সরিয়ে দেয়, পেছনে নিচের লেয়ারের ভিডিও বা ছবি দেখা যায়। যেমন আপনি তেলাওয়াত করছেন, পেছনে কাবা শরীফ বা মসজিদ।' }, { t: 'btns', b: [['সবুজ পর্দা সরান', () => toggleKey(c)]] }); return; }
+  fields.push({ t: 'pair', f: [{ t: 'color', l: 'পর্দার রং', ...K('color', '#00ff00') }, { t: 'chk', l: 'চালু', get: () => c.key.on !== false, set: v => { if (v) delete c.key.on; else c.key.on = false; } }] },
+    { t: 'btns', b: [['নিজে থেকে রং খুঁজুন', () => autoKey(c)], [keyPick === c.id ? 'প্রিভিউতে চাপুন…' : '🎯 প্রিভিউ থেকে রং তুলুন', () => { keyPick = c.id; renderInspector(true); toast('প্রিভিউতে পর্দার সবুজ জায়গায় একবার চাপুন।', 5000); }]] },
+    { t: 'range', l: 'সহনশীলতা (কতটা রং সরবে)', min: 0, max: 100, step: 1, ...K('tol', 35) },
+    { t: 'pair', f: [{ t: 'range', l: 'নরম কিনারা', min: 0, max: 60, step: 1, ...K('soft', 15) }, { t: 'range', l: 'সবুজ আভা কমানো', min: 0, max: 100, step: 1, u: '%', ...K('spill', 60) }] },
+    { t: 'hint', l: 'মানুষের কিনারায় সবুজ থেকে গেলে "সহনশীলতা" একটু বাড়ান। শরীরের অংশ স্বচ্ছ হয়ে গেলে কমান। পর্দায় সমান আলো থাকলে সবচেয়ে ভালো হয়।' });
+}
+// colour picker: one click on the preview while picking takes the source pixel there
+$('overlay').addEventListener('pointerdown', e => {
+  if (!keyPick) return; const f = findClip(keyPick); if (!f || !f.clip.key) { keyPick = null; return; }
+  e.stopImmediatePropagation(); e.preventDefault();
+  const c = f.clip, ov = $('overlay').getBoundingClientRect(), W = st.p.w, H = st.p.h, px = (e.clientX - ov.left) / ov.width * W, py = (e.clientY - ov.top) / ov.height * H;
+  const r = visualRect(kfAt(c, st.t), W, H), src = pv.frameOf(c, Math.max(c.start, Math.min(c.start + c.dur - .05, st.t)));
+  keyPick = null;
+  if (!src || !r || px < r.x || py < r.y || px > r.x + r.w || py > r.y + r.h) { renderInspector(true); return toast('ক্লিপের ভেতরে পর্দার রঙের জায়গায় চাপুন।'); }
+  const iw = src.videoWidth || src.displayWidth || src.naturalWidth || src.width, ih = src.videoHeight || src.displayHeight || src.naturalHeight || src.height, k = c.crop || {};
+  const sx = iw * ((k.l || 0) + (px - r.x) / r.w * (1 - (k.l || 0) - (k.r || 0))), sy = ih * ((k.t || 0) + (py - r.y) / r.h * (1 - (k.t || 0) - (k.b || 0)));
+  const cv = document.createElement('canvas'); cv.width = cv.height = 5; const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(src, sx - 2, sy - 2, 5, 5, 0, 0, 5, 5);
+  const d = g.getImageData(0, 0, 5, 5).data; let R = 0, G = 0, B = 0; for (let i = 0; i < d.length; i += 4) { R += d[i]; G += d[i + 1]; B += d[i + 2]; }
+  c.key.color = '#' + [R, G, B].map(v => Math.round(v / 25).toString(16).padStart(2, '0')).join('');
+  commit('clips'); pv.draw(); renderInspector(true); toast(`পর্দার রং তোলা হয়েছে (${c.key.color})`);
+}, true);
+Object.assign(window.__app, { makePip, toggleKey, autoKey });

@@ -241,20 +241,71 @@ function drawVid(ctx, c, t, gv, W, H, o = {}) {
   const lf = lookFilter(c); if (o.filter || lf) ctx.filter = [lf, o.filter].filter(Boolean).join(' ');
   ctx.globalAlpha = (c.opacity ?? 1) * fadeAlpha(c, tt) * (o.alpha ?? 1);
   try {
-    const k = c.crop;
+    const k = c.crop || {}, iw = src.videoWidth || src.displayWidth || src.naturalWidth || src.width, ih = src.videoHeight || src.displayHeight || src.naturalHeight || src.height;
     if (c.fit === 'blur') { // fill the empty bars with a blurred, darker copy of the same picture
-      const iw = src.videoWidth || src.displayWidth || src.naturalWidth || src.width, ih = src.videoHeight || src.displayHeight || src.naturalHeight || src.height;
       const s = Math.max(W / iw, H / ih) * 1.08, f0 = ctx.filter;
       ctx.filter = [f0 !== 'none' ? f0 : '', `blur(${Math.round(26 * H / 720)}px) brightness(.62) saturate(1.15)`].filter(Boolean).join(' ');
       ctx.drawImage(src, (W - iw * s) / 2, (H - ih * s) / 2, iw * s, ih * s); ctx.filter = f0;
     }
-    if (k && (k.l || k.t || k.r || k.b)) {
-      const iw = src.videoWidth || src.displayWidth || src.naturalWidth || src.width, ih = src.videoHeight || src.displayHeight || src.naturalHeight || src.height;
-      ctx.drawImage(src, iw * (k.l || 0), ih * (k.t || 0), iw * (1 - (k.l || 0) - (k.r || 0)), ih * (1 - (k.t || 0) - (k.b || 0)), r.x, r.y, r.w, r.h);
-    } else ctx.drawImage(src, r.x, r.y, r.w, r.h);
+    const sx = iw * (k.l || 0), sy = ih * (k.t || 0), sw = iw * (1 - (k.l || 0) - (k.r || 0)), sh = ih * (1 - (k.t || 0) - (k.b || 0));
+    const img = c.key && c.key.on !== false ? chromaKey(src, sx, sy, sw, sh, r.w, r.h, c.key) : null;
+    const frame = (c.round > 0 || c.border > 0 || c.pipShadow > 0) && !img;
+    const rad = Math.min(r.w, r.h) * (c.round || 0) / 200;
+    const path = () => { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(r.x, r.y, r.w, r.h, rad) : ctx.rect(r.x, r.y, r.w, r.h); };
+    if (frame && c.pipShadow > 0) { ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = c.pipShadow * H / 720; ctx.shadowOffsetY = c.pipShadow * H / 2400; ctx.fillStyle = '#000'; path(); ctx.fill(); ctx.restore(); }
+    if (frame && rad > 0) { ctx.save(); path(); ctx.clip(); }
+    if (img) ctx.drawImage(img, r.x, r.y, r.w, r.h);
+    else ctx.drawImage(src, sx, sy, sw, sh, r.x, r.y, r.w, r.h);
+    if (frame && rad > 0) ctx.restore();
+    if (frame && c.border > 0) { ctx.save(); ctx.filter = 'none'; ctx.lineWidth = c.border * H / 720; ctx.strokeStyle = c.borderColor || '#ffffff'; path(); ctx.stroke(); ctx.restore(); }
   } catch (e) { }
   ctx.restore();
 }
+
+// Green/blue screen: pixels close to the key colour (measured on colour only, not brightness)
+// become transparent; soft edges fade; "spill" removes the coloured glow left on the person.
+let keyCv = null, keyG = null;
+function rgb2cbcr(r, g, b) { return [128 - .168736 * r - .331264 * g + .5 * b, 128 + .5 * r - .418688 * g - .081312 * b]; }
+export function hexRgb(h) { const n = parseInt(String(h || '#00ff00').slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+export function chromaKey(src, sx, sy, sw, sh, dw, dh, key) {
+  const w = Math.max(1, Math.min(1920, Math.round(dw))), h = Math.max(1, Math.round(dh * w / Math.max(1, dw)));
+  if (!keyCv) { keyCv = document.createElement('canvas'); keyG = keyCv.getContext('2d', { willReadFrequently: true }); }
+  if (keyCv.width !== w || keyCv.height !== h) { keyCv.width = w; keyCv.height = h; }
+  keyG.clearRect(0, 0, w, h); keyG.drawImage(src, sx, sy, sw, sh, 0, 0, w, h);
+  const im = keyG.getImageData(0, 0, w, h), d = im.data;
+  const [kr, kg, kb] = hexRgb(key.color), [kcb, kcr] = rgb2cbcr(kr, kg, kb);
+  const t0 = (key.tol ?? 35) * 1.1, t1 = t0 + (key.soft ?? 15) * 1.1 + 1, sp = (key.spill ?? 60) / 100;
+  const gScr = kg >= kr && kg >= kb, bScr = !gScr && kb >= kr && kb >= kg;
+  for (let i = 0; i < d.length; i += 4) {
+    let r = d[i], g = d[i + 1], b = d[i + 2];
+    const cb = 128 - .168736 * r - .331264 * g + .5 * b, cr = 128 + .5 * r - .418688 * g - .081312 * b;
+    const dist = Math.hypot(cb - kcb, cr - kcr), a = dist <= t0 ? 0 : dist >= t1 ? 1 : (dist - t0) / (t1 - t0);
+    if (a <= 0) { d[i + 3] = 0; continue; }
+    if (sp > 0) {
+      if (gScr) { const m = Math.max(r, b); if (g > m) d[i + 1] = g - (g - m) * sp; }
+      else if (bScr) { const m = Math.max(r, g); if (b > m) d[i + 2] = b - (b - m) * sp; }
+    }
+    d[i + 3] = d[i + 3] * a;
+  }
+  keyG.putImageData(im, 0, 0); return keyCv;
+}
+// the colour of the screen: the commonest strongly coloured shade around the picture's edge
+export function guessKey(src) {
+  const c = document.createElement('canvas'); c.width = 64; c.height = 36; const g = c.getContext('2d', { willReadFrequently: true });
+  try { g.drawImage(src, 0, 0, 64, 36); } catch (e) { return null; }
+  const d = g.getImageData(0, 0, 64, 36).data, bins = new Map();
+  for (let y = 0; y < 36; y++) for (let x = 0; x < 64; x++) {
+    if (x > 6 && x < 57 && y > 4 && y < 31) continue;
+    const i = (y * 64 + x) * 4, r = d[i], gg = d[i + 1], b = d[i + 2], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+    if (mx < 40 || mx - mn < 40) continue;
+    const k = (gg >= r && gg >= b ? 'g' : b >= r ? 'b' : 'r') + Math.round(mx / 64);
+    const v = bins.get(k) || [0, 0, 0, 0]; v[0] += r; v[1] += gg; v[2] += b; v[3]++; bins.set(k, v);
+  }
+  let best = null; for (const v of bins.values()) if (!best || v[3] > best[3]) best = v;
+  if (!best || best[3] < 20) return null;
+  return '#' + [0, 1, 2].map(j => Math.round(best[j] / best[3]).toString(16).padStart(2, '0')).join('');
+}
+
 function drawTransition(ctx, p, t, gv, W, H) {
   const x = Math.max(0, Math.min(1, (t - p.t0) / p.d)), e = x * x * (3 - 2 * x), A = p.a, B = p.b;
   const d = (c, o) => drawVid(ctx, c, t, gv, W, H, o), tri = 1 - Math.abs(e * 2 - 1);

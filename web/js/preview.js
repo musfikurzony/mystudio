@@ -60,6 +60,7 @@ function syncVideos(t, go) {
 }
 
 export function draw() { if (ctx) drawFrame(ctx, st.t, visual); }
+export function frameOf(c, t) { return visual(c, srcTime(c, t)); }
 
 export const now = () => playing ? t0 + (audioCtx().currentTime - a0) : st.t;
 
