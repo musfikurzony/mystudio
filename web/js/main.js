@@ -234,7 +234,7 @@ loadIndex().then(ix => {
 }).catch(() => { $('ayInfo').textContent = 'সূরার তালিকা লোড হয়নি।'; });
 $('aySura').onchange = () => {
   const n = +$('aySura').value, v = ayIdx ? ayIdx[n - 1].v : 1;
-  $('ayFrom').max = $('ayTo').max = v; $('ayFrom').value = 1; $('ayTo').value = v;
+  $('ayFrom').max = $('ayTo').max = v; $('ayFrom').value = 1; $('ayTo').value = '';
   $('ayBas').checked = n !== 9 && n !== 1; $('ayBas').disabled = n === 1;
 };
 $('ayFrom').onchange = () => { $('ayBas').checked = +$('ayFrom').value === 1 && +$('aySura').value !== 9 && +$('aySura').value !== 1; };
@@ -253,17 +253,29 @@ async function ayItems({ sura, from, to, taw, bas }) {
   const items = [];
   if (taw) items.push({ ar: TAAWWUDH, bn: TAAWWUDH_BN });
   if (bas && sura !== 1 && sura !== 9) { const b = (await loadSurah(1))[0]; items.push({ ar: b[0], bn: b[1] }); }
-  for (let k = from; k <= to; k++) items.push({ ar: verses[k - 1][0] + ' ﴿' + arDigits(k) + '﴾', bn: verses[k - 1][1] + ' (' + bnDigits(k) + ')', w0: verses[k - 1][0] });
+  for (let k = from; k <= to; k++) items.push({ k, ar: verses[k - 1][0] + ' ﴿' + arDigits(k) + '﴾', bn: verses[k - 1][1] + ' (' + bnDigits(k) + ')', w0: verses[k - 1][0] });
   for (const it of items) it.w = letters(it.w0 || it.ar);
   return items;
 }
+// letters recited per second of sound: the user's own recordings measure 0.9 (very long madd)
+// to 2.7 (murattal); faster than ~7 is not possible, so the chosen range must be too long
+const RATE = 2.6, RATE_MAX = 7;
 export async function autoAyat(opt) {
-  const items = await ayItems(opt);
   const segs = speechSegments(envelope());
   if (!segs.length) throw new Error('nosound');
+  const speech = segs.reduce((a, g) => a + g.e - g.s, 0);
+  let items = await ayItems(opt), guessed = false, asked = opt.to;
+  const tooMany = items.reduce((a, b) => a + b.w, 0) / speech > RATE_MAX || items.length > segs.length * 3;
+  if (!opt.to || tooMany) { // find the last ayah from how long the recitation is
+    const verses = await loadSurah(opt.sura), all = await ayItems({ ...opt, to: verses.length });
+    let L = 0, k = 0; const want = speech * RATE;
+    for (; k < all.length; k++) { if (L + all[k].w / 2 > want && k > 0) break; L += all[k].w; }
+    items = all.slice(0, Math.max(1, k)); guessed = true;
+  }
+  const last = items[items.length - 1].k;
   const tm = align(items, segs); if (!tm) throw new Error('align');
   await placeAyat(items, tm, opt.bn);
-  return { n: items.length, segs: segs.length, times: tm, rough: !!tm.rough };
+  return { n: items.length, segs: segs.length, times: tm, rough: !!tm.rough, guessed, asked, last, tooMany };
 }
 async function placeAyat(items, tm, bn) {
   // remove earlier automatic subtitles
@@ -289,14 +301,18 @@ async function placeAyat(items, tm, bn) {
   if (st.p.tpl && TEMPLATES[st.p.tpl]?.title) tplTitle(TEMPLATES[st.p.tpl]);
   commit('all'); pv.draw();
 }
-const ayOpt = () => ({ sura: +$('aySura').value, from: +$('ayFrom').value, to: +$('ayTo').value, taw: $('ayTaw').checked, bas: $('ayBas').checked, bn: $('ayBn').checked });
+const ayOpt = () => ({ sura: +$('aySura').value, from: +$('ayFrom').value, to: +$('ayTo').value || 0, taw: $('ayTaw').checked, bas: $('ayBas').checked, bn: $('ayBn').checked });
 $('ayGo').onclick = async () => {
   $('ayGo').disabled = true; $('ayInfo').textContent = 'শুনে মেলানো হচ্ছে…';
   try {
     const r = await autoAyat(ayOpt());
-    $('ayInfo').textContent = r.rough
+    if (r.guessed && r.last) $('ayTo').value = r.last;
+    const g = !r.guessed ? '' : r.tooMany
+      ? `আপনি ${bnDigits(r.asked)} পর্যন্ত বেছেছিলেন, কিন্তু এত আয়াত ${bnDigits(Math.round(contentDuration()))} সেকেন্ডে পড়া সম্ভব নয়। তেলাওয়াতের দৈর্ঘ্য দেখে মনে হচ্ছে আপনি ${bnDigits(r.last)} নম্বর আয়াত পর্যন্ত পড়েছেন, সেভাবে বসানো হয়েছে। ভুল হলে "শেষ আয়াত" ঠিক করে আবার চাপুন। `
+      : `তেলাওয়াতের দৈর্ঘ্য দেখে শেষ আয়াত ধরা হয়েছে ${bnDigits(r.last)}। ভুল হলে "শেষ আয়াত" ঠিক করে আবার চাপুন। `;
+    $('ayInfo').textContent = g + (r.rough
       ? `${bnDigits(r.n)}টি অংশ বসানো হয়েছে, তবে বিরতিগুলো আয়াতের সাথে পুরোপুরি মেলেনি, তাই সময় আন্দাজে ভাগ করা হয়েছে। সূরা ও আয়াতের সংখ্যা ঠিক আছে কিনা দেখুন, অথবা নিচের "ট্যাপ করে বসান" দিয়ে নিজে মিলিয়ে নিন।`
-      : `${bnDigits(r.n)}টি অংশ বসানো হয়েছে (তেলাওয়াতে ${bnDigits(r.segs)}টি বিরতি-অংশ পাওয়া গেছে)। চালিয়ে দেখুন; কোথাও আগে-পরে হলে ক্লিপের কিনারা টেনে ঠিক করুন।`;
+      : `${bnDigits(r.n)}টি অংশ বসানো হয়েছে (তেলাওয়াতে ${bnDigits(r.segs)}টি বিরতি-অংশ পাওয়া গেছে)। চালিয়ে দেখুন; কোথাও আগে-পরে হলে ক্লিপের কিনারা টেনে ঠিক করুন।`);
     toast(r.rough ? 'আয়াত আন্দাজে বসানো হয়েছে, একবার মিলিয়ে দেখুন' : 'আয়াত বসানো হয়েছে');
   } catch (e) {
     console.error(e);
