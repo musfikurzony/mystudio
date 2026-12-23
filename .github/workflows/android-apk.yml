@@ -38,6 +38,13 @@ jobs:
         run: npx capacitor-assets generate --android --iconBackgroundColor '#15121c' --iconBackgroundColorDark '#15121c'
         continue-on-error: true
 
+      - name: Version from web/js/version.js
+        run: |
+          V=$(grep -oP "APP_VERSION = '\K[^']+" web/js/version.js)
+          echo "APP_VERSION=$V" >> $GITHUB_ENV
+          sed -i "s/versionCode [0-9]*/versionCode ${{ github.run_number }}/; s/versionName \".*\"/versionName \"$V\"/" android/app/build.gradle
+          grep -n "versionCode\|versionName" android/app/build.gradle
+
       - name: Copy web app into Android
         run: npx cap sync android
 
@@ -57,10 +64,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest
-          name: তেলাওয়াত স্টুডিও (সর্বশেষ APK)
+          name: তেলাওয়াত স্টুডিও v${{ env.APP_VERSION }} (সর্বশেষ APK)
           body: |
             সর্বশেষ কোড থেকে স্বয়ংক্রিয়ভাবে তৈরি APK। ফোনে ডাউনলোড করে ইনস্টল করুন
             (প্রথমবার "অজানা উৎস থেকে ইনস্টল" অনুমতি দিতে হবে)।
+            সংস্করণ: v${{ env.APP_VERSION }} · পরিকল্পনা ও স্বত্ব: মুসফিকুর রহমান
             Commit: ${{ github.sha }}
           files: tilawat-studio.apk
           make_latest: true

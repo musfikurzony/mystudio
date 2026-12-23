@@ -13,6 +13,7 @@ import { FONTS, FX_NAMES, LOOKS, visualRect, fxRect, textLayout, activeAt, wmVal
 import { learnWatermark } from './wmlearn.js';
 import { ltas, matchGains, drawCurve, describe } from './refmatch.js';
 import { ENH_PRESETS, ENH_CTL } from './audio.js';
+import { APP_VERSION, APP_DATE, APP_CREDIT, VERSION_BN } from './version.js';
 import { ensureAi } from './denoise.js';
 import { parseLocal, askClaude, SURA_BN } from './command.js';
 import { loadIndex, loadSurah, envelope, speechSegments, align, wrap, letters, arDigits, bnDigits, TAAWWUDH, TAAWWUDH_BN } from './ayah.js';
@@ -1895,3 +1896,12 @@ $('overlay').addEventListener('pointerdown', e => {
   commit('clips'); pv.draw(); renderInspector(true); toast(`পর্দার রং তোলা হয়েছে (${c.key.color})`);
 }, true);
 Object.assign(window.__app, { makePip, toggleKey, autoKey, tapStart, tapMark, tapEnd });
+
+// ---------- version & credit ----------
+$('verBadge').textContent = VERSION_BN;
+$('aboutVer').textContent = `সংস্করণ ${VERSION_BN} · ${APP_DATE}`; $('aboutCredit').textContent = APP_CREDIT;
+$('verBadge').onclick = e => { e.stopPropagation(); $('about').showModal(); };
+$('aboutClose').onclick = () => $('about').close();
+for (const id of ['tab-project', 'tab-media']) { const el = $(id); if (el) el.insertAdjacentHTML('beforeend', `<p class="credit">তেলাওয়াত স্টুডিও ${VERSION_BN} · পরিকল্পনা ও স্বত্ব: ${APP_CREDIT}</p>`); }
+document.title = `তেলাওয়াত স্টুডিও ${VERSION_BN}`;
+window.__app && (window.__app.version = APP_VERSION);

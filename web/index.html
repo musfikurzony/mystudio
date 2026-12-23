@@ -16,7 +16,7 @@
 <body>
 <div id="app">
   <header id="top">
-    <div class="brand"><span class="logo"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></svg></span><div><b>তেলাওয়াত স্টুডিও</b><span id="pname" class="pname"></span></div></div>
+    <div class="brand"><span class="logo"><svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none"/></svg></span><div><b>তেলাওয়াত স্টুডিও <button id="verBadge" class="verb" title="সংস্করণ ও নির্মাতা"></button></b><span id="pname" class="pname"></span></div></div>
     <div class="qbar" role="toolbar" aria-label="দ্রুত টুলবার">
       <label class="qb add" data-tip="ফাইল যোগ করুন (ভিডিও, অডিও, ছবি)"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v4h16v-4"/></svg><input id="fileIn" type="file" multiple aria-label="ফাইল যোগ করুন"></label>
       <button class="qb" id="bUndo" data-tip="আগের মতো (Ctrl+Z)" aria-label="আগের মতো (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button><button class="qb" id="bRedo" data-tip="আবার (Ctrl+Y)" aria-label="আবার (Ctrl+Y)"><svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button><i class="qsep"></i>
@@ -239,5 +239,6 @@
 <script src="vendor/lame.min.js"></script>
 <script src="vendor/webm-muxer.js"></script>
 <script type="module" src="js/main.js"></script>
+<dialog id="about" class="about"><h2>তেলাওয়াত স্টুডিও</h2><p class="ver" id="aboutVer"></p><p>পরিকল্পনা ও স্বত্ব: <b id="aboutCredit"></b></p><p class="hint">কুরআনের আরবি লেখা ও বাংলা অনুবাদ: quran-json (quranenc.com), CC BY-SA 4.0। ফন্ট: কালপুরুষ, Amiri Quran।</p><button id="aboutClose" class="wide">ঠিক আছে</button></dialog>
 </body>
 </html>
