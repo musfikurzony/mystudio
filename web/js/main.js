@@ -1,6 +1,6 @@
 // App wiring: panels, inspector, preview overlay, keyboard, export dialog.
 import {
-  st, onChange, commit, emit, undo, redo, canUndo, canRedo, uid, findClip, removeClip, splitClip, addClip, mkTrack, insertTrack,
+  st, scheduleSave, onChange, commit, emit, undo, redo, canUndo, canRedo, uid, findClip, removeClip, splitClip, addClip, mkTrack, insertTrack,
   projectDuration, contentDuration, newProject, resetHistory, loadSaved, clearSaved, saveNow, clipKind, accepts, freeStart, KIND_NAMES
 } from './state.js';
 import { importFile, restoreMedia, mediaDur, audioCtx, decodeAudio } from './media.js';
@@ -18,7 +18,8 @@ import { parseLocal, askClaude, SURA_BN } from './command.js';
 import { loadIndex, loadSurah, envelope, speechSegments, align, wrap, letters, arDigits, bnDigits, TAAWWUDH, TAAWWUDH_BN } from './ayah.js';
 import { TRANS, TRANS_ICON, prevTouching } from './trans.js';
 import { STICKERS, STICKER_CATS, SHAPES, ANIM_IN, ANIM_HOLD, ANIM_OUT, newGfx, gfxCorners, toLocal, tileSVG, gfxLabel } from './gfx.js';
-import { exportVideo, exportAudio, exportStill, saveBlob, capabilities, audioFormats } from './export.js';
+import { exportVideo, exportAudio, exportStill, saveBlob, capabilities, audioFormats, grabFrames } from './export.js';
+import { THUMB_TPL, THUMB_SIZES, thumbDefaults, drawThumb, frameScore, thumbBlob } from './thumb.js';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -495,6 +496,7 @@ document.querySelector('.tabs').addEventListener('click', e => {
   for (const x of document.querySelectorAll('.tabs button')) x.setAttribute('aria-selected', String(x === b));
   for (const p of document.querySelectorAll('.tabp')) p.hidden = p.id !== 'tab-' + b.dataset.tab;
   if (b.dataset.tab === 'project') renderProject();
+  if (b.dataset.tab === 'thumb') openThumb();
 });
 function showInspectorOnMobile() { if (matchMedia('(max-width:760px)').matches) $('insp').scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
 
@@ -1233,3 +1235,83 @@ function gfxFields(c, tr, fields, live) {
     { t: 'hint', l: 'সামনে আনুন/পেছনে পাঠান পুরো লেয়ারটা উপরে-নিচে সরায়। উপরের লেয়ার নিচের লেয়ারের উপরে দেখা যায়।' });
 }
 Object.assign(window.__app, { addGfx });
+
+
+// ---------- thumbnail maker ----------
+let thBg = null, thBusy = false, thFrameList = [];
+const thO = () => { if (!st.p.thumb) st.p.thumb = thumbDefaults(st.p); return st.p.thumb; };
+function thFirstArabic() {
+  const tr = st.p.tracks.find(t => t.auto === 'ar'); const c = tr && tr.clips[0]; if (!c) return '';
+  return String(c.text || '').replace(/\s*[\u0660-\u0669\u06F0-\u06F9]+\s*$/u, '').split(/\s+/).slice(0, 6).join(' ');
+}
+function drawThumbPreview() {
+  const o = thO(), cv = $('thCv'), [W, H] = o.size.split('x').map(Number);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  drawThumb(cv.getContext('2d'), o, thBg);
+}
+async function thSetFrame(t) {
+  const o = thO(); o.t = t;
+  try { const [c] = await grabFrames([t], { maxW: 1920, videoOnly: !o.layers }); thBg = c; } catch (e) { console.warn(e); thBg = null; }
+  drawThumbPreview(); scheduleSave();
+}
+function renderThumbForm() {
+  const o = thO();
+  $('thTpl').innerHTML = Object.entries(THUMB_TPL).map(([k, t]) => `<button type="button" data-k="${k}" class="${o.tpl === k ? 'on' : ''}"><b>${t.l}</b><small>${t.d}</small></button>`).join('');
+  const P = (k) => ({ get: () => o[k], set: v => o[k] = v });
+  const fields = [
+    { t: 'area', l: 'শিরোনাম (বড় লেখা)', ...P('title') },
+    { t: 'text', l: 'দ্বিতীয় লাইন', ...P('sub') },
+    { t: 'text', l: 'আরবি লাইন (ফাঁকা রাখলে দেখাবে না)', ...P('ar') },
+    { t: 'btns', b: [['প্রথম আয়াত থেকে নিন', () => { const a = thFirstArabic(); if (!a) return toast('আগে "টেক্সট" ট্যাবে আয়াত বসান, তারপর এখানে চাপুন।'); o.ar = a; renderThumbForm(); drawThumbPreview(); }]] },
+    { t: 'text', l: 'কোণের ব্যাজ (যেমন "নতুন", "পর্ব ১")', ...P('badge') },
+    { t: 'sel', l: 'মাপ', o: THUMB_SIZES, ...P('size'), structural: true },
+    { t: 'pair', f: [{ t: 'color', l: 'লেখার রং', ...P('color') }, { t: 'color', l: 'সাজের রং', ...P('accent') }] },
+    { t: 'range', l: 'লেখার আকার', min: 60, max: 150, step: 1, u: '%', ...P('titleSize') },
+    { t: 'pair', f: [{ t: 'range', l: 'ছবি গাঢ় করা', min: 0, max: 100, step: 1, u: '%', ...P('dark') }, { t: 'range', l: 'কিনারা অন্ধকার', min: 0, max: 100, step: 1, u: '%', ...P('vign') }] },
+    { t: 'pair', f: [{ t: 'range', l: 'উজ্জ্বলতা', min: 60, max: 150, step: 1, u: '%', ...P('bright') }, { t: 'range', l: 'রঙের গাঢ়তা', min: 0, max: 200, step: 1, u: '%', ...P('sat') }] },
+    { t: 'chk', l: 'ভিডিওর লেখা ও স্টিকারসহ ছবি নিন', ...P('layers'), structural: true },
+  ];
+  $('thForm').innerHTML = formHTML(fields, 'th');
+  bindForm(fields, 'th', (done, f) => {
+    if (f && f.l.startsWith('ভিডিওর লেখা') && done && o.t != null) thSetFrame(o.t);
+    drawThumbPreview(); if (done) scheduleSave();
+  });
+}
+async function openThumb() {
+  thO(); renderThumbForm();
+  if (!thBg && !thBusy) {
+    const has = st.p.tracks.some(t => t.kind === 'video' && t.clips.length);
+    if (has) { thBusy = true; await thSetFrame(thO().t ?? st.t); thBusy = false; } else drawThumbPreview();
+  } else drawThumbPreview();
+}
+$('thTpl').addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (!b) return; thO().tpl = b.dataset.k; renderThumbForm(); drawThumbPreview(); scheduleSave(); });
+$('thHere').onclick = () => { for (const b of $('thFrames').querySelectorAll('button')) b.classList.remove('on'); thSetFrame(st.t); };
+$('thFind').onclick = async () => {
+  if (thBusy) return; const D = contentDuration(); if (!D || !st.p.tracks.some(t => t.kind === 'video' && t.clips.length)) return toast('আগে একটা ভিডিও যোগ করুন।');
+  thBusy = true; $('thFind').disabled = true; $('thFind').textContent = 'খোঁজা হচ্ছে…';
+  try {
+    const n = 8, times = Array.from({ length: n }, (_, i) => +(D * (i + .5) / n).toFixed(2));
+    const cs = await grabFrames(times, { maxW: 320, videoOnly: !thO().layers });
+    const sc = cs.map(frameScore), best = sc.indexOf(Math.max(...sc));
+    thFrameList = times.map((t, i) => ({ t, url: cs[i].toDataURL('image/jpeg', .75), best: i === best }));
+    $('thFrames').innerHTML = thFrameList.map((f, i) => `<button type="button" data-i="${i}" title="${fmtTime(f.t)}">${f.best ? '<i>সেরা</i>' : ''}<img src="${f.url}" alt=""><small>${fmtTime(f.t)}</small></button>`).join('');
+    const bb = $('thFrames').children[best]; bb && bb.classList.add('on'); await thSetFrame(times[best]);
+    toast('ভিডিওর ৮টা জায়গা থেকে ছবি নেওয়া হয়েছে। সবচেয়ে পরিষ্কার ছবিটা "সেরা" চিহ্ন দেওয়া। অন্যটা চাইলে চাপুন।', 5000);
+  } catch (e) { console.warn(e); toast('ফ্রেম নেওয়া গেল না।'); }
+  thBusy = false; $('thFind').disabled = false; $('thFind').textContent = '✨ ভালো ফ্রেম খুঁজুন';
+};
+$('thFrames').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (!b) return; for (const x of $('thFrames').children) x.classList.toggle('on', x === b); thSetFrame(thFrameList[+b.dataset.i].t); });
+$('thImg').addEventListener('change', e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return; const img = new Image();
+  img.onload = () => { const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight; c.getContext('2d').drawImage(img, 0, 0); thBg = c; thO().t = null; drawThumbPreview(); URL.revokeObjectURL(img.src); };
+  img.onerror = () => toast('এই ছবিটি খোলা গেল না।'); img.src = URL.createObjectURL(f);
+});
+$('thCv').onclick = () => { const d = $('thBig'), c = $('thBigCv'), s = $('thCv'); c.width = s.width; c.height = s.height; c.getContext('2d').drawImage(s, 0, 0); d.showModal(); };
+async function saveThumb(type) {
+  drawThumbPreview(); const b = await thumbBlob($('thCv'), type);
+  const name = `${(st.p.name || 'thumbnail').replace(/[\\/:*?"<>|]+/g, ' ').trim()} - থাম্বনেইল.${type === 'png' ? 'png' : 'jpg'}`;
+  const where = await saveBlob(b, name); window.__lastThumb = b;
+  toast(`থাম্বনেইল সেভ হয়েছে (${(b.size / 1024).toFixed(0).replace(/\d/g, d => '০১২৩৪৫৬৭৮৯'[d])} KB)${where ? ': ' + where : ''}`);
+}
+$('thJpg').onclick = () => saveThumb('jpg'); $('thPng').onclick = () => saveThumb('png');
+Object.assign(window.__app, { openThumb, thSetFrame, drawThumbPreview, saveThumb });

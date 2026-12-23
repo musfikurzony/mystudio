@@ -190,3 +190,26 @@ export async function saveBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(u), 60000);
   return name;
 }
+
+// Frames for the thumbnail maker: a canvas per time, at most maxW wide. With videoOnly, text,
+// stickers and effects are left out so the thumbnail starts from a clean picture.
+export async function grabFrames(times, { maxW = 1920, videoOnly = true } = {}) {
+  const hide = videoOnly ? st.p.tracks.filter(tr => (tr.kind === 'text' || tr.kind === 'gfx') && !tr.hidden) : []; // keep watermark/blur effects
+  for (const tr of hide) tr.hidden = true;
+  const out = [];
+  try {
+    for (const t of times) {
+      const srcs = new Map();
+      try {
+        const k = Math.min(1, maxW / st.p.w), c = document.createElement('canvas');
+        c.width = Math.round(st.p.w * k); c.height = Math.round(st.p.h * k);
+        const full = document.createElement('canvas'); full.width = st.p.w; full.height = st.p.h;
+        const vis = await gather(srcs, t);
+        drawFrame(full.getContext('2d'), t, cl => vis.get(cl.id) || null);
+        c.getContext('2d').drawImage(full, 0, 0, c.width, c.height);
+        out.push(c);
+      } finally { for (const s of srcs.values()) s && s.close && s.close(); }
+    }
+  } finally { for (const tr of hide) tr.hidden = false; }
+  return out;
+}

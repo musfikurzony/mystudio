@@ -40,6 +40,7 @@
       <button role="tab" data-tab="text">টেক্সট</button>
       <button role="tab" data-tab="fx">ইফেক্ট</button>
       <button role="tab" data-tab="gfx">স্টিকার ও শেপ</button>
+      <button role="tab" data-tab="thumb">থাম্বনেইল</button>
       <button role="tab" data-tab="trans">ট্রানজিশন</button>
       <button role="tab" data-tab="sound">সাউন্ড</button>
       <button role="tab" data-tab="ana">বিশ্লেষণ</button>
@@ -88,6 +89,19 @@
       <div class="mh"><b>স্টিকার</b><span class="chips" id="gfxCats"></span></div>
       <div class="mg" id="gfxStickers"></div>
       <label class="wide filebtn">＋ নিজের ছবি/লোগো (PNG) স্টিকার হিসেবে দিন<input type="file" id="gfxImg" accept="image/*" hidden></label>
+    </section>
+    <section class="tabp thp" id="tab-thumb" hidden>
+      <p class="hint">ইউটিউব থাম্বনেইল বানান: ভিডিও থেকে একটা ছবি বেছে নিন, নকশা বাছুন, লেখা বদলান, তারপর সেভ করুন। এটা ভিডিওর টাইমলাইনে কিছু বদলায় না।</p>
+      <div class="mh"><b>১. ছবি বেছে নিন</b></div>
+      <div class="btnrow"><button type="button" id="thFind">✨ ভালো ফ্রেম খুঁজুন</button><button type="button" id="thHere">প্লেহেডের ফ্রেম</button></div>
+      <label class="wide filebtn">অথবা নিজের ছবি দিন<input type="file" id="thImg" accept="image/*" hidden></label>
+      <div class="thFrames" id="thFrames"></div>
+      <div class="mh"><b>২. নকশা</b></div>
+      <div class="thTpl" id="thTpl"></div>
+      <div class="mh"><b>৩. দেখুন ও বদলান</b></div>
+      <canvas id="thCv" width="1280" height="720" title="বড় করে দেখতে চাপুন"></canvas>
+      <div id="thForm"></div>
+      <div class="btnrow"><button type="button" class="primary" id="thJpg">⬇ JPG সেভ (ইউটিউবের জন্য)</button><button type="button" id="thPng">PNG</button></div>
     </section>
     <section class="tabp" id="tab-trans" hidden>
       <p class="hint" id="trHint">দুটো ক্লিপ যেখানে পাশাপাশি লেগে আছে (যেমন "কাটুন" দিয়ে ভাগ করা), সেখানে ট্রানজিশন বসে। একটা ক্লিপ নির্বাচন করলে শুধু তার শুরুতে বসবে, না করলে সব কাটে বসবে।</p>
@@ -204,6 +218,7 @@
     <div class="actions"><button value="cancel" id="exCancel" type="button">বন্ধ করুন</button><button class="pri" id="exGo" type="button">এক্সপোর্ট শুরু</button></div>
   </form>
 </dialog>
+<dialog id="thBig"><form method="dialog"><canvas id="thBigCv"></canvas><div class="actions"><button value="x">বন্ধ করুন</button></div></form></dialog>
 <dialog id="confirmDlg"><form method="dialog"><p id="confirmText"></p><div class="actions"><button value="no">না</button><button value="yes" class="danger">হ্যাঁ</button></div></form></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 
