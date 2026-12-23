@@ -1,5 +1,6 @@
 import { TRANS, TRANS_ICON, prevTouching } from './trans.js';
 // Multi-track timeline: tracks, clips, drag to move / trim, snapping, ruler and playhead.
+import { gfxLabel } from './gfx.js';
 import { st, commit, findClip, accepts, mediaMaxDur, projectDuration, emit } from './state.js';
 import { FX_NAMES } from './render.js';
 
@@ -70,6 +71,7 @@ function clipHTML(tr, c) {
   let label = '', body = '', style = '';
   if (tr.kind === 'text') label = esc((c.text || '').split('\n')[0] || 'টেক্সট');
   else if (tr.kind === 'fx') label = FX_NAMES[c.fx] || c.fx;
+  else if (tr.kind === 'gfx') { label = esc(gfxLabel(c)); style = `background:${c.gfx === 'shape' ? '#20786f' : '#8a6a1f'}`; }
   else {
     const m = st.p.media[c.media], rt = st.media[c.media]; label = esc(m ? m.name : 'মিডিয়া নেই');
     if (tr.kind === 'video' && rt && rt.thumb) style = `background-image:url('${rt.thumb}')`;

@@ -3,7 +3,7 @@ import * as idb from './idb.js';
 
 export const uid = () => Math.random().toString(36).slice(2, 10);
 
-export const KIND_NAMES = { video: 'ভিডিও', audio: 'অডিও', text: 'টেক্সট', fx: 'ইফেক্ট' };
+export const KIND_NAMES = { video: 'ভিডিও', audio: 'অডিও', text: 'টেক্সট', fx: 'ইফেক্ট', gfx: 'স্টিকার' };
 
 export function mkTrack(kind, name) {
   return { id: uid(), kind, name: name || KIND_NAMES[kind], muted: false, hidden: false, locked: false, vol: 1, clips: [] };
@@ -66,6 +66,7 @@ export function accepts(track, clip) {
 export function clipKind(c) {
   if (c.text !== undefined) return 'text';
   if (c.fx) return 'fx';
+  if (c.gfx) return 'gfx';
   const m = st.p.media[c.media]; if (!m) return 'video';
   return m.kind === 'audio' ? 'audio' : 'video';
 }
@@ -97,13 +98,13 @@ export function firstTrack(kind) {
 }
 export function insertTrack(tr) {
   // keep visual layers above video, audio at bottom
-  const order = { fx: 0, text: 1, video: 2, audio: 3 };
+  const order = { fx: 0, text: 1, gfx: 2, video: 3, audio: 4 };
   const tracks = st.p.tracks;
   let i = tracks.length;
   if (tr.kind !== 'audio') { i = tracks.findIndex(t => order[t.kind] >= order[tr.kind]); if (i < 0) i = tracks.length; }
   tracks.splice(i, 0, tr);
   const same = tracks.filter(t => t.kind === tr.kind).length;
-  tr.name = `${KIND_NAMES[tr.kind]} ${same}`;
+  tr.name = `${KIND_NAMES[tr.kind]} ${String(same).replace(/\d/g, d => "০১২৩৪৫৬৭৮৯"[d])}`;
 }
 // free slot on a track starting near t
 export function freeStart(track, t, dur) {

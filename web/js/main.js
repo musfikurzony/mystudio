@@ -17,6 +17,7 @@ import { ensureAi } from './denoise.js';
 import { parseLocal, askClaude, SURA_BN } from './command.js';
 import { loadIndex, loadSurah, envelope, speechSegments, align, wrap, letters, arDigits, bnDigits, TAAWWUDH, TAAWWUDH_BN } from './ayah.js';
 import { TRANS, TRANS_ICON, prevTouching } from './trans.js';
+import { STICKERS, STICKER_CATS, SHAPES, ANIM_IN, ANIM_HOLD, ANIM_OUT, newGfx, gfxCorners, toLocal, tileSVG, gfxLabel } from './gfx.js';
 import { exportVideo, exportAudio, exportStill, saveBlob, capabilities, audioFormats } from './export.js';
 
 const $ = id => document.getElementById(id);
@@ -570,6 +571,8 @@ function renderInspector(force) {
       { t: 'range', l: 'লাইনের ফাঁক', min: .8, max: 2.5, step: .05, ...P('lineH', 1.35) },
       { t: 'pair', f: [{ t: 'range', l: 'বাম-ডান', min: 0, max: 1, step: .005, ...P('x', .5), fmt: v => Math.round(v * 100), u: '%' }, { t: 'range', l: 'উপর-নিচ', min: 0, max: 1, step: .005, ...P('y', .5), fmt: v => Math.round(v * 100), u: '%' }] },
       { t: 'btns', b: [['মাঝখানে আনুন', () => { c.x = .5; c.y = .5; commit('clips'); renderInspector(true); live(); }], ['পুরো ভিডিও জুড়ে', () => { c.start = 0; c.dur = Math.max(1, contentDuration()); commit('clips'); renderInspector(true); live(); }]] });
+  } else if (kind === 'gfx') {
+    gfxFields(c, f.track, fields, live); title = esc((c.gfx === 'shape' ? 'শেপ: ' : 'স্টিকার: ') + gfxLabel(c));
   } else if (kind === 'fx') {
     title = 'ইফেক্ট';
     fields.push({ t: 'sel', l: 'ধরন', o: Object.entries(FX_NAMES), ...P('fx', 'blur') },
@@ -629,7 +632,7 @@ function renderInspector(force) {
   const all = [...fields, ...timeF];
   body.innerHTML = `<h2>${title}</h2><p class="hint">${KIND_NAMES[kind]} লেয়ার · ${esc(f.track.name)}</p><div class="form">${formHTML(all, 'f')}</div>`;
   bindForm(all, 'f', (final, fld) => {
-    const structural = fld && (fld.structural || fld.l === 'প্রিসেট' || fld.l === 'ধরন' || fld.l === 'গতি (স্পিড)' || /^ক্রপ/.test(fld.l) || fld.l === 'পেছনে বক্স');
+    const structural = fld && (fld.structural || fld.l === 'আসার সময়' || fld.l === 'থাকার সময়' || fld.l === 'যাওয়ার সময়' || fld.l === 'প্রিসেট' || fld.l === 'ধরন' || fld.l === 'গতি (স্পিড)' || /^ক্রপ/.test(fld.l) || fld.l === 'পেছনে বক্স');
     if (final) { commit('clips'); if (kind === 'audio' || kind === 'video') pv.refresh(); if (structural) renderInspector(true); }
     else live();
     if (fld && /শুরু|দৈর্ঘ্য|ধীরে|লেখা/.test(fld.l)) renderTL();
@@ -731,24 +734,40 @@ function selRect(c, kind) {
   if (kind === 'fx') return fxRect(c, W, H);
   if (kind === 'text') { const L = textLayout(octx, c, W, H); return L.box; }
   if (kind === 'video') return visualRect(c, W, H);
+  if (kind === 'gfx') return gfxCorners(c, W, H).rect;
   return null;
 }
 function drawOverlay() {
   if (ov.width !== st.p.w || ov.height !== st.p.h) { ov.width = st.p.w; ov.height = st.p.h; }
   octx.clearRect(0, 0, ov.width, ov.height);
   const f = selTarget(); if (!f || !activeAt(f.clip, st.t)) return;
-  const r = selRect(f.clip, f.track.kind); if (!r) return;
   const s = st.p.h / 360;
+  if (f.track.kind === 'gfx') { // rotated outline, corner handles and a rotate knob
+    const g = gfxCorners(f.clip, st.p.w, st.p.h), k = rotKnob(f.clip);
+    octx.strokeStyle = '#f2c14e'; octx.lineWidth = 1.5 * s; octx.setLineDash([6 * s, 4 * s]);
+    octx.beginPath(); g.pts.forEach((p, i) => i ? octx.lineTo(p.x, p.y) : octx.moveTo(p.x, p.y)); octx.closePath(); octx.stroke(); octx.setLineDash([]);
+    octx.beginPath(); octx.moveTo(g.top.x, g.top.y); octx.lineTo(k.x, k.y); octx.stroke();
+    octx.fillStyle = '#ffffff'; const hs = 7 * s; for (const p of g.pts) { octx.fillRect(p.x - hs / 2, p.y - hs / 2, hs, hs); octx.strokeRect(p.x - hs / 2, p.y - hs / 2, hs, hs); }
+    octx.fillStyle = '#f2c14e'; octx.beginPath(); octx.arc(k.x, k.y, 5 * s, 0, Math.PI * 2); octx.fill();
+    return;
+  }
+  const r = selRect(f.clip, f.track.kind); if (!r) return;
   octx.strokeStyle = '#f2c14e'; octx.lineWidth = 1.5 * s; octx.setLineDash([6 * s, 4 * s]); octx.strokeRect(r.x, r.y, r.w, r.h); octx.setLineDash([]);
   octx.fillStyle = '#f2c14e'; const hs = 7 * s;
   for (const [x, y] of [[r.x, r.y], [r.x + r.w, r.y], [r.x, r.y + r.h], [r.x + r.w, r.y + r.h]]) octx.fillRect(x - hs / 2, y - hs / 2, hs, hs);
 }
+function rotKnob(c) { const g = gfxCorners(c, st.p.w, st.p.h), d = 22 * st.p.h / 360, a = g.b.rot; return { x: g.top.x + Math.sin(a) * d, y: g.top.y - Math.cos(a) * d }; }
 function canvasPt(e) { const b = ov.getBoundingClientRect(); return { x: (e.clientX - b.left) / b.width * st.p.w, y: (e.clientY - b.top) / b.height * st.p.h, k: st.p.w / b.width }; }
 let od = null;
 ov.addEventListener('pointerdown', e => {
   const p = canvasPt(e), tol = 14 * p.k;
   let f = selTarget(), r = f && activeAt(f.clip, st.t) ? selRect(f.clip, f.track.kind) : null, mode = null, corner = null;
-  if (r) {
+  if (r && f.track.kind === 'gfx') {
+    const g = gfxCorners(f.clip, st.p.w, st.p.h), k = rotKnob(f.clip);
+    if (Math.hypot(p.x - k.x, p.y - k.y) < tol * 1.2) mode = 'rotate';
+    else { for (const q of g.pts) if (Math.hypot(p.x - q.x, p.y - q.y) < tol) mode = 'resize'; corner = 'gfx'; }
+    if (!mode) { const L = toLocal(f.clip, st.p.w, st.p.h, p.x, p.y); if (Math.abs(L.x) <= L.b.w / 2 && Math.abs(L.y) <= L.b.h / 2) mode = 'move'; }
+  } else if (r) {
     for (const [cx, cy, n] of [[r.x, r.y, 'tl'], [r.x + r.w, r.y, 'tr'], [r.x, r.y + r.h, 'bl'], [r.x + r.w, r.y + r.h, 'br']]) if (Math.abs(p.x - cx) < tol && Math.abs(p.y - cy) < tol) { mode = 'resize'; corner = n; }
     if (!mode && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h) mode = 'move';
   }
@@ -756,7 +775,7 @@ ov.addEventListener('pointerdown', e => {
     f = null;
     for (const tr of st.p.tracks) {
       if (tr.hidden || tr.kind === 'audio') continue;
-      for (const c of tr.clips) { if (!activeAt(c, st.t)) continue; const rr = selRect(c, tr.kind); if (rr && p.x >= rr.x && p.x <= rr.x + rr.w && p.y >= rr.y && p.y <= rr.y + rr.h) { f = { clip: c, track: tr }; break; } }
+      for (const c of tr.clips) { if (!activeAt(c, st.t)) continue; if (tr.kind === 'gfx') { const L = toLocal(c, st.p.w, st.p.h, p.x, p.y); if (Math.abs(L.x) <= L.b.w / 2 + 4 && Math.abs(L.y) <= L.b.h / 2 + 4) { f = { clip: c, track: tr }; break; } continue; } const rr = selRect(c, tr.kind); if (rr && p.x >= rr.x && p.x <= rr.x + rr.w && p.y >= rr.y && p.y <= rr.y + rr.h) { f = { clip: c, track: tr }; break; } }
       if (f) break;
     }
     if (!f) { if (st.sel) { st.sel = null; emit('select'); renderTL(); } drawOverlay(); return; }
@@ -770,6 +789,14 @@ ov.addEventListener('pointermove', e => {
   if (!od) { const f = selTarget(); ov.style.cursor = f ? 'move' : 'default'; return; }
   const p = canvasPt(e), dx = p.x - od.p0.x, dy = p.y - od.p0.y, W = st.p.w, H = st.p.h, c = od.f.clip, c0 = od.c0, kind = od.f.track.kind;
   if (Math.abs(dx) + Math.abs(dy) > 2) od.moved = true;
+  if (kind === 'gfx') {
+    const b = toLocal(c0, W, H, od.p0.x, od.p0.y).b;
+    if (od.mode === 'move') { c.x = clamp(c0.x + dx / W, -.2, 1.2); c.y = clamp(c0.y + dy / H, -.2, 1.2); }
+    else if (od.mode === 'rotate') { let a = Math.atan2(p.x - b.cx, -(p.y - b.cy)) * 180 / Math.PI; if (e.shiftKey) a = Math.round(a / 15) * 15; c.rot = Math.round(a); }
+    else if (c.gfx === 'shape') { const L = toLocal(c0, W, H, p.x, p.y); c.w = clamp(2 * Math.abs(L.x) / W, .005, 2); c.h = clamp(2 * Math.abs(L.y) / H, .005, 2); }
+    else { const d0 = Math.hypot(od.p0.x - b.cx, od.p0.y - b.cy), d1 = Math.hypot(p.x - b.cx, p.y - b.cy); c.size = clamp(c0.size * d1 / Math.max(1, d0), .02, 2); }
+    pv.draw(); drawOverlay(); return;
+  }
   if (od.mode === 'move') {
     if (kind === 'fx') { c.x = clamp(c0.x + dx / W, -c0.w + .01, .99); c.y = clamp(c0.y + dy / H, -c0.h + .01, .99); }
     else if (kind === 'text') { c.x = clamp(c0.x + dx / W, 0, 1); c.y = clamp(c0.y + dy / H, 0, 1); }
@@ -1147,3 +1174,62 @@ $('bExport').addEventListener('click', async () => {
   };
 }
 Object.assign(window.__app || (window.__app = {}), { rangeOp, setRange, pasteRange, joinTrack, renderFx, normalizeClip, runAnalysis, clipSource });
+
+
+// ---------- stickers & shapes ----------
+let gfxCat = 'all';
+function renderGfxPanel() {
+  $('gfxShapes').innerHTML = Object.entries(SHAPES).map(([k, s]) => `<button class="mt" data-k="${k}" data-g="shape" title="${s.l}">${tileSVG('shape', k)}<span>${s.l}</span></button>`).join('');
+  $('gfxCats').innerHTML = Object.entries(STICKER_CATS).map(([k, l]) => `<button data-c="${k}" class="${k === gfxCat ? 'on' : ''}">${l}</button>`).join('');
+  $('gfxStickers').innerHTML = Object.entries(STICKERS).filter(([, s]) => gfxCat === 'all' || s.cat === gfxCat).map(([k, s]) => `<button class="mt" data-k="${k}" data-g="sticker" title="${s.l}">${tileSVG('sticker', k)}<span>${s.l}</span></button>`).join('');
+}
+renderGfxPanel();
+$('gfxCats').addEventListener('click', e => { const b = e.target.closest('[data-c]'); if (b) { gfxCat = b.dataset.c; renderGfxPanel(); } });
+function gfxTrack(sub, clip) {
+  let tr = st.p.tracks.find(t => t.kind === 'gfx' && t.sub === sub && !t.locked && !t.clips.some(c => c.start < clip.start + clip.dur && clip.start < c.start + c.dur));
+  if (!tr) { tr = mkTrack('gfx'); tr.sub = sub; insertTrack(tr); tr.name = `${sub === 'shape' ? 'শেপ' : 'স্টিকার'} ${bnum(st.p.tracks.filter(t => t.kind === 'gfx' && t.sub === sub).length)}`; }
+  return tr;
+}
+function addGfx(kind, key, extra = {}) {
+  const whole = kind === 'shape' && (key === 'frame' || key === 'banner') && contentDuration() > 0;
+  const start = whole ? 0 : st.t, dur = whole ? contentDuration() : 5;
+  const clip = { id: uid(), start, dur, fadeIn: 0, fadeOut: 0, ...newGfx(kind, key, extra) };
+  const tr = gfxTrack(kind === 'shape' ? 'shape' : 'sticker', clip); addClip(tr, clip);
+  if (kind === 'shape' && key === 'banner') { // a lower-third: two lines of text on top of the banner
+    const name = st.p.name && st.p.name !== 'নতুন প্রজেক্ট' ? st.p.name : 'আপনার শিরোনাম';
+    placeOnFreeTrack('text', { ...baseText(), start, dur, text: name, x: clip.x, y: clip.y - clip.h * .22, size: 36, fadeIn: .5, fadeOut: .5 });
+    placeOnFreeTrack('text', { ...baseText(), start, dur, text: 'দ্বিতীয় লাইন (যেমন আয়াত নম্বর বা আপনার নাম)', x: clip.x, y: clip.y + clip.h * .24, size: 22, weight: 400, color: '#f2c14e', fadeIn: .5, fadeOut: .5 });
+    toast('ব্যানারের উপর দুই লাইনের লেখা বসানো হয়েছে। লেখায় চাপ দিয়ে ডানদিকে বদলে নিন।', 6000);
+  }
+  st.sel = clip.id; st.selTrack = null; commit('all'); pv.draw(); drawOverlay(); showInspectorOnMobile();
+  return clip;
+}
+document.querySelector('.gfxp').addEventListener('click', e => { const b = e.target.closest('.mt'); if (b) addGfx(b.dataset.g, b.dataset.k); });
+$('gfxImg').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { const meta = await importFile(f); if (meta.kind !== 'image') throw new Error('not image'); addGfx('image', null, { media: meta.id, shadow: 0, anim: { in: 'fade', hold: '', out: 'fade' } }); renderMedia(); toast('আপনার ছবি স্টিকার হিসেবে বসেছে। স্বচ্ছ পটভূমির PNG হলে সবচেয়ে সুন্দর দেখাবে।', 5000); }
+  catch (err) { toast('এই ছবিটি খোলা গেল না। PNG বা JPG দিন।'); console.warn(err); }
+});
+function gfxFields(c, tr, fields, live) {
+  const P = (k, d) => ({ get: () => c[k] ?? d, set: v => c[k] = v }), pct = { fmt: v => Math.round(v * 100), u: '%' };
+  const shape = c.gfx === 'shape', lineLike = shape && (c.key === 'line' || c.key === 'arrow' || c.key === 'frame' || c.key === 'octa' || c.key === 'arch');
+  const second = c.gfx === 'image' ? 'বর্ডারের রং' : (shape && c.key === 'banner') ? 'পাশের দাগের রং' : (STICKERS[c.key]?.B || STICKERS[c.key]?.pill) ? 'দ্বিতীয় রং' : 'বর্ডারের রং';
+  const radius = c.gfx === 'image' || (shape && ['rect', 'round', 'banner', 'frame'].includes(c.key));
+  fields.push({ t: 'head', l: 'রং ও ধরন' });
+  fields.push({ t: 'pair', f: [c.gfx === 'image' ? { t: 'hint', l: '' } : { t: 'color', l: lineLike ? 'রেখার রং' : 'মূল রং', ...P('fill', '#2ec4b6') }, { t: 'color', l: second, ...P('stroke', '#ffffff') }] });
+  fields.push({ t: 'pair', f: [{ t: 'range', l: lineLike ? 'রেখার মোটা' : 'বর্ডার', min: 0, max: 40, step: 1, u: '', ...P('bw', 0) }, radius ? { t: 'range', l: 'গোল কোণ', min: 0, max: 100, step: 1, u: '%', ...P('radius', 0) } : { t: 'hint', l: '' }] });
+  fields.push({ t: 'pair', f: [{ t: 'range', l: 'স্বচ্ছতা', min: 0, max: 1, step: .01, ...pct, ...P('opacity', 1) }, { t: 'range', l: 'ছায়া', min: 0, max: 100, step: 1, u: '%', ...P('shadow', 0) }] });
+  fields.push({ t: 'head', l: 'অবস্থান ও আকার' });
+  if (shape) fields.push({ t: 'pair', f: [{ t: 'range', l: 'চওড়া', min: .01, max: 1.2, step: .005, ...pct, ...P('w', .3) }, { t: 'range', l: 'উচ্চতা', min: .005, max: 1.2, step: .005, ...pct, ...P('h', .2) }] });
+  fields.push({ t: 'pair', f: [shape ? { t: 'hint', l: '' } : { t: 'range', l: 'আকার', min: .02, max: 1.5, step: .005, ...pct, ...P('size', .2) }, { t: 'range', l: 'ঘোরানো', min: -180, max: 180, step: 1, u: '°', fmt: v => (v < 0 ? '−' : '') + Math.abs(v), ...P('rot', 0) }] });
+  fields.push({ t: 'pair', f: [{ t: 'range', l: 'বাম-ডান', min: 0, max: 1, step: .005, ...pct, ...P('x', .5) }, { t: 'range', l: 'উপর-নিচ', min: 0, max: 1, step: .005, ...pct, ...P('y', .5) }] });
+  fields.push({ t: 'btns', b: [['মাঝখানে আনুন', () => { c.x = .5; c.y = .5; commit('clips'); renderInspector(true); live(); }], ['পুরো ভিডিও জুড়ে', () => { c.start = 0; c.dur = Math.max(1, contentDuration()); commit('clips'); renderInspector(true); live(); }]] });
+  const A = () => (c.anim = c.anim || {});
+  fields.push({ t: 'head', l: 'অ্যানিমেশন' },
+    { t: 'sel', l: 'আসার সময়', o: Object.entries(ANIM_IN), get: () => c.anim?.in || '', set: v => A().in = v },
+    { t: 'sel', l: 'থাকার সময়', o: Object.entries(ANIM_HOLD), get: () => c.anim?.hold || '', set: v => A().hold = v },
+    { t: 'sel', l: 'যাওয়ার সময়', o: Object.entries(ANIM_OUT), get: () => c.anim?.out || '', set: v => A().out = v },
+    { t: 'btns', b: [['সামনে আনুন', () => moveTrack(tr, -1)], ['পেছনে পাঠান', () => moveTrack(tr, 1)]] },
+    { t: 'hint', l: 'সামনে আনুন/পেছনে পাঠান পুরো লেয়ারটা উপরে-নিচে সরায়। উপরের লেয়ার নিচের লেয়ারের উপরে দেখা যায়।' });
+}
+Object.assign(window.__app, { addGfx });

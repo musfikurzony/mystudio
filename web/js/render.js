@@ -1,5 +1,6 @@
 // Compositor: draws one frame of the timeline onto a 2D canvas.
 // getVisual(clip, srcTime) -> CanvasImageSource | null (video element, VideoFrame or image)
+import { drawGfx } from './gfx.js';
 import { trPairs, srcTime } from './trans.js';
 import { st } from './state.js';
 
@@ -262,6 +263,7 @@ export function drawFrame(ctx, t, getVisual) {
         drawVid(ctx, c, t, getVisual, W, H);
       } else if (tr.kind === 'text') drawText(ctx, c, t, W, H);
       else if (tr.kind === 'fx') applyFx(ctx, c, t, W, H);
+      else if (tr.kind === 'gfx') drawGfx(ctx, c, t, W, H);
     }
   }
   ctx.restore();

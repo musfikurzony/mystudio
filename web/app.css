@@ -195,3 +195,12 @@ progress{width:100%;height:10px;accent-color:var(--acc)}
 #anaOut h4{margin:10px 0 2px;font-size:14px}#anaOut .lst{font-size:13px;max-height:120px;overflow:auto}
 #anaOut .lst button{background:none;border:0;color:var(--acc);padding:2px 4px;text-decoration:underline}
 .clip .xfb{position:absolute;left:-9px;top:2px;width:18px;height:18px;border-radius:50%;background:var(--acc2);color:#000;font-size:11px;display:grid;place-items:center;z-index:2;font-style:normal}
+
+.gfxp .mh{display:flex;align-items:center;gap:8px;margin:12px 0 6px;font-size:14px}
+.gfxp .chips{display:flex;gap:4px;margin-left:auto}.gfxp .chips button{font-size:12.5px;padding:3px 9px;border-radius:99px;background:var(--panel2);color:var(--mute);border:0;min-height:0}
+.gfxp .chips button.on{background:var(--acc);color:#000}
+.gfxp .mg{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.gfxp .mt{display:flex;flex-direction:column;align-items:center;gap:2px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:6px 2px 4px;color:var(--ink);min-height:0}
+.gfxp .mt:hover{border-color:var(--acc2);background:rgba(242,193,78,.12)}
+.gfxp .mt svg{width:34px;height:34px}.gfxp .mt span{font-size:11.5px;white-space:nowrap}
+.gfxp .filebtn{display:block;text-align:center;margin-top:10px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px;cursor:pointer;font-size:14px}
