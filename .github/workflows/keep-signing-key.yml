@@ -1,0 +1,21 @@
+# GitHub deletes Actions cache entries that go unused for 7 days. The APK signing key lives in the
+# cache, and losing it would make the next APK impossible to install over the old app. This job
+# only reads the key twice a week so it never expires. It builds nothing.
+name: Keep APK signing key
+
+on:
+  schedule:
+    - cron: '17 3 * * 1,4'
+  workflow_dispatch:
+
+jobs:
+  touch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache/restore@v4
+        id: k
+        with:
+          path: ~/tilawat-signing/tilawat.keystore
+          key: tilawat-signing-key-v2
+          lookup-only: false
+      - run: test "${{ steps.k.outputs.cache-hit }}" = "true" && echo "signing key is still kept" || echo "::warning::signing key not found in cache"
