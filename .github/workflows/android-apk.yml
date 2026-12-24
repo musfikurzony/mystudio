@@ -48,29 +48,42 @@ jobs:
       - name: Copy web app into Android
         run: npx cap sync android
 
-      # Gradle signs debug builds with ~/.android/debug.keystore. Without a fixed key every run makes a new
+      # Without a fixed key every run signs the APK with a new
       # random one, and Android then refuses to install the new APK over the old app ("App not installed").
       # The key is made once and kept in the Actions cache (not in the public repo); every build reuses it.
       - name: Restore the app's signing key
         id: signkey
         uses: actions/cache/restore@v4
         with:
-          path: ~/.android/debug.keystore
-          key: tilawat-signing-key-v1
+          path: ~/tilawat-signing/tilawat.keystore
+          key: tilawat-signing-key-v2
 
       - name: Make the signing key (first run only)
         if: steps.signkey.outputs.cache-hit != 'true'
         run: |
-          mkdir -p ~/.android
-          keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android \
+          mkdir -p ~/tilawat-signing
+          keytool -genkeypair -keystore ~/tilawat-signing/tilawat.keystore -storepass android -keypass android \
             -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Tilawat Studio,O=Tilawat Studio,C=BD"
 
       - name: Save the signing key
         if: steps.signkey.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ~/.android/debug.keystore
-          key: tilawat-signing-key-v1
+          path: ~/tilawat-signing/tilawat.keystore
+          key: tilawat-signing-key-v2
+
+      - name: Sign with that key
+        run: |
+          python3 - <<'PY'
+          import os
+          p = 'android/app/build.gradle'; s = open(p).read()
+          ks = os.path.expanduser('~/tilawat-signing/tilawat.keystore')
+          cfg = ("    signingConfigs {\n        fixed {\n            storeFile file('%s')\n            storePassword 'android'\n"
+                 "            keyAlias 'androiddebugkey'\n            keyPassword 'android'\n        }\n    }\n" % ks)
+          s = s.replace('    buildTypes {\n', cfg + '    buildTypes {\n        debug {\n            signingConfig signingConfigs.fixed\n        }\n', 1)
+          open(p, 'w').write(s)
+          PY
+          grep -n "signingConfig\|storeFile" android/app/build.gradle
 
       - name: Build APK
         working-directory: android
