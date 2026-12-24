@@ -48,6 +48,30 @@ jobs:
       - name: Copy web app into Android
         run: npx cap sync android
 
+      # Gradle signs debug builds with ~/.android/debug.keystore. Without a fixed key every run makes a new
+      # random one, and Android then refuses to install the new APK over the old app ("App not installed").
+      # The key is made once and kept in the Actions cache (not in the public repo); every build reuses it.
+      - name: Restore the app's signing key
+        id: signkey
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: tilawat-signing-key-v1
+
+      - name: Make the signing key (first run only)
+        if: steps.signkey.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/.android
+          keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Tilawat Studio,O=Tilawat Studio,C=BD"
+
+      - name: Save the signing key
+        if: steps.signkey.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: tilawat-signing-key-v1
+
       - name: Build APK
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon
